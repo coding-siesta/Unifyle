@@ -220,17 +220,13 @@ function renderHistory(): void {
   historyList.innerHTML = history
     .map(
       (item) => `
-      <div class="file-item" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid #2a2a2a;">
-        <div>
-          <strong>${item.fileName}</strong> → <span style="text-transform: uppercase;">${item.outputFormat}</span>
-          <div style="font-size: 0.85rem; opacity: 0.7; margin-top: 4px;">
-            Saved to: ${item.outputPath}
-          </div>
-          <div style="font-size: 0.75rem; opacity: 0.5;">
-            ${item.timestamp}
-          </div>
+      <div class="file-row" style="justify-content: space-between; padding: 14px 16px;">
+        <div class="file-details">
+          <strong>${item.fileName} → <span style="text-transform: uppercase;">${item.outputFormat}</span></strong>
+          <span>Saved to: ${item.outputPath}</span>
+          <span style="font-size: 0.75rem; opacity: 0.65;">${item.timestamp}</span>
         </div>
-        <button class="primary-button open-folder-btn" data-path="${item.outputPath}">
+        <button type="button" class="primary-button open-folder-btn" data-path="${item.outputPath}">
           Show in Folder
         </button>
       </div>
