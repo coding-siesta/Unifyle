@@ -99,6 +99,21 @@ export function renderFiles(
     .forEach((button) => {
       button.addEventListener("click", async () => {
         const targetPath = button.dataset.path;
+        if (!targetPath) return;
+
+        try {
+          await revealItemInDir(targetPath);
+        } catch (error) {
+          console.error("Failed to open folder:", error);
+          alert(`Could not open folder: ${error}`);
+        }
+      });
+    });
+
+  fileList.querySelectorAll<HTMLButtonElement>(".reveal-button")
+    .forEach((button) => {
+      button.addEventListener("click", async () => {
+        const targetPath = button.dataset.path;
         if (targetPath) {
           try {
             await revealItemInDir(targetPath);
