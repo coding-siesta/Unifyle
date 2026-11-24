@@ -1,4 +1,5 @@
 
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { SelectedFile } from "../types/file";
 import { formatSize, escapeHTML } from "../utils/formatters";
 import { removeFile } from "../services/fileService";
