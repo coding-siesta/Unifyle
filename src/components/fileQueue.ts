@@ -59,10 +59,10 @@ export function renderFiles(
         ? `
           <button
             type="button"
-            class="reveal-button"
+            class="primary-button reveal-button"
             data-path="${escapeHTML(file.outputPath)}"
             title="Show converted file in folder"
-            style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; cursor: pointer;"
+            style="padding: 6px 12px; font-size: 0.8rem;"
           >
             Show in Folder
           </button>
