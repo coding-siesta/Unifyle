@@ -24,15 +24,92 @@ fn convert_image(
         _ => return Err("Unsupported output format.".to_string()),
     };
 
-    let mut output = input.clone();
-
     let extension = output_format.to_lowercase();
 
-    output.set_extension(if extension == "jpeg" {
-        "jpg"
+let output_extension = if extension == "jpeg" {
+    "jpg"
+} else {
+    extension.as_str()
+};
+
+// Check whether the input already has the requested format
+let input_extension = input
+    .extension()
+    .and_then(|ext| ext.to_str())
+    .unwrap_or("")
+    .to_lowercase();
+
+let normalized_input_extension = if input_extension == "jpeg" {
+    "jpg"
+} else {
+    input_extension.as_str()
+};
+
+
+// Generate a safe output filename without overwriting existing files
+let base_output = if normalized_input_extension == output_extension {
+    let stem = input
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("converted");
+
+    let parent = input
+        .parent()
+        .unwrap_or(std::path::Path::new(""));
+
+    parent.join(format!("{}_converted", stem))
+        .with_extension(output_extension)
+} else {
+    input.with_extension(output_extension)
+};
+
+// Find an available filename
+let mut output = base_output.clone();       
+let base_output = if normalized_input_extension == output_extension {
+    let stem = input
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("converted");
+
+    let parent = input
+        .parent()
+        .unwrap_or(std::path::Path::new(""));
+
+    let safe_stem = if stem.ends_with("_converted") {
+        stem.to_string()
     } else {
-        extension.as_str()
-    });
+        format!("{}_converted", stem)
+    };
+
+    parent
+        .join(safe_stem)
+        .with_extension(output_extension)
+} else {
+    input.with_extension(output_extension)
+};
+
+// Find an available filename without overwriting existing files
+let mut output = base_output.clone();
+let mut counter = 1;
+
+while output.exists() {
+    let stem = base_output
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("converted");
+
+    let parent = base_output
+        .parent()
+        .unwrap_or(std::path::Path::new(""));
+
+    output = parent
+        .join(format!("{}_{}", stem, counter))
+        .with_extension(output_extension);
+
+    counter += 1;
+}
+
+
 
     let image = image::open(&input)
         .map_err(|error| format!("Could not open image: {}", error))?;
