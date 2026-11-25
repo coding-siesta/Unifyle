@@ -17,6 +17,7 @@ import {
 import { renderFiles } from "./components/fileQueue";
 import { setupUploadArea } from "./components/uploadArea";
 import { escapeHTML } from "./utils/formatters";
+import type { SelectedFile } from "./types/file";
 const app = document.querySelector<HTMLDivElement>("#app");
 
 if (!app) {
@@ -101,7 +102,8 @@ app.innerHTML = `
               <div class="format-icon image">▧</div>
               <div>
                 <h3>Images</h3>
-                <p>PNG, JPG, WEBP</p>
+                <p>PNG, JPG, WEBP, BMP, GIF, TIFF, ICO</p>
+                <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
               </div>
             </article>
 
@@ -144,7 +146,12 @@ app.innerHTML = `
                 <option value="png" selected>PNG</option>
                 <option value="jpg">JPG</option>
                 <option value="webp">WEBP</option>
-                <option value="pdf">PDF</option>
+                <option value="bmp">BMP</option>
+                <option value="gif">GIF</option>
+                <option value="tiff">TIFF</option>
+                <option value="ico">ICO</option>
+                <option value="pdf">PDF (one per image)</option>
+                <option value="pdf-combined">PDF (combine images)</option>
                 <option value="docx" disabled>DOCX (Coming Soon)</option>
                 <option value="txt" disabled>TXT (Coming Soon)</option>
               </select>
@@ -158,6 +165,66 @@ app.innerHTML = `
                   Convert Files →
             </button>
           </div>
+
+          <section id="pdf-settings" class="pdf-settings" hidden>
+            <h3>PDF settings</h3>
+            <div class="pdf-settings-grid">
+              <div id="pdf-filename-control" class="pdf-setting" hidden>
+                <label for="pdf-filename">Combined PDF filename</label>
+                <input id="pdf-filename" type="text" value="combined" maxlength="100" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-page-size">Page size</label>
+                <select id="pdf-page-size">
+                  <option value="a4" selected>A4</option>
+                  <option value="a3">A3</option>
+                  <option value="letter">Letter</option>
+                  <option value="legal">Legal</option>
+                  <option value="original">Original image dimensions (300 DPI)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-orientation">Page orientation</label>
+                <select id="pdf-orientation">
+                  <option value="automatic" selected>Automatic</option>
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-scaling">Image scaling</label>
+                <select id="pdf-scaling">
+                  <option value="fit_to_page" selected>Fit to page</option>
+                  <option value="fill_page">Fill page (crop edges)</option>
+                  <option value="original_size">Original size</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-margin">Margin (mm, all sides)</label>
+                <input id="pdf-margin" type="number" min="0" max="100" step="0.5" value="10" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-dpi">Image quality</label>
+                <select id="pdf-dpi">
+                  <option value="300" selected>High (300 DPI)</option>
+                  <option value="150">Medium (150 DPI)</option>
+                  <option value="96">Low (96 DPI)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-title">Document title</label>
+                <input id="pdf-title" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-author">Author</label>
+                <input id="pdf-author" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-subject">Subject</label>
+                <input id="pdf-subject" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+            </div>
+          </section>
         </section>
       </section>
 
@@ -191,6 +258,10 @@ app.innerHTML = `
   <option value="jpg">JPG</option>
   <option value="webp">WEBP</option>
   <option value="jpeg">JPEG</option>
+  <option value="bmp">BMP</option>
+  <option value="gif">GIF</option>
+  <option value="tiff">TIFF</option>
+  <option value="ico">ICO</option>
 </select>
   </div>
 
@@ -199,6 +270,22 @@ app.innerHTML = `
       </section>
     </main>
   </div>
+
+  <dialog id="pdf-preview-dialog" class="pdf-preview-dialog" aria-labelledby="pdf-preview-title">
+    <div class="pdf-preview-content">
+      <header class="pdf-preview-header">
+        <h2 id="pdf-preview-title">PDF preview</h2>
+        <button id="pdf-preview-close" class="primary-button" type="button" disabled>Close</button>
+      </header>
+      <p id="pdf-preview-summary" aria-live="polite">Preparing preview…</p>
+      <div id="pdf-preview-errors" class="pdf-preview-errors" hidden></div>
+      <iframe id="pdf-preview-frame" title="Generated PDF preview"></iframe>
+      <footer class="pdf-preview-actions">
+        <button id="pdf-preview-cancel" class="primary-button" type="button" disabled>Cancel</button>
+        <button id="pdf-preview-save" class="convert-button" type="button" disabled>Save PDF</button>
+      </footer>
+    </div>
+  </dialog>
 `;
 
 // Navigation & View Elements
@@ -217,6 +304,28 @@ const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
 const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
+const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
+const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
+const pdfFilenameControl = document.querySelector<HTMLElement>("#pdf-filename-control")!;
+const pdfFilename = document.querySelector<HTMLInputElement>("#pdf-filename")!;
+const pdfPageSize = document.querySelector<HTMLSelectElement>("#pdf-page-size")!;
+const pdfOrientation = document.querySelector<HTMLSelectElement>("#pdf-orientation")!;
+const pdfScaling = document.querySelector<HTMLSelectElement>("#pdf-scaling")!;
+const pdfMargin = document.querySelector<HTMLInputElement>("#pdf-margin")!;
+const pdfDpi = document.querySelector<HTMLSelectElement>("#pdf-dpi")!;
+const pdfTitle = document.querySelector<HTMLInputElement>("#pdf-title")!;
+const pdfAuthor = document.querySelector<HTMLInputElement>("#pdf-author")!;
+const pdfSubject = document.querySelector<HTMLInputElement>("#pdf-subject")!;
+const pdfPreviewDialog = document.querySelector<HTMLDialogElement>("#pdf-preview-dialog")!;
+const pdfPreviewFrame = document.querySelector<HTMLIFrameElement>("#pdf-preview-frame")!;
+const pdfPreviewSummary = document.querySelector<HTMLParagraphElement>("#pdf-preview-summary")!;
+const pdfPreviewErrors = document.querySelector<HTMLDivElement>("#pdf-preview-errors")!;
+const pdfPreviewSaveButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-save")!;
+const pdfPreviewCancelButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-cancel")!;
+const pdfPreviewCloseButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-close")!;
 const queueElements = {
   fileList,
   fileCount,
@@ -226,6 +335,17 @@ const queueElements = {
 function updateQueue(): void {
   renderFiles(queueElements, getSelectedFiles());
 }
+
+function updatePdfSettingsVisibility(): void {
+  const selectedFormat = outputFormatSelect.value;
+  const isPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
+  pdfSettings.hidden = !isPdf;
+  pdfFilenameControl.hidden = selectedFormat !== "pdf-combined";
+  convertButton.textContent = isPdf ? "Preview PDF →" : "Convert Files →";
+}
+
+outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
+updatePdfSettingsVisibility();
 
 
 function renderHistory(): void {
@@ -430,78 +550,362 @@ clearQueueButton.addEventListener("click", async () => {
   updateQueue();
 });
 
+interface PdfInputFailure {
+  inputPath: string;
+  error: string;
+}
+
+interface PdfPreviewResult {
+  previewId: string;
+  previewBase64: string;
+  pageCount: number;
+  outputCount: number;
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfSavedOutput {
+  outputPath: string;
+  inputPaths: string[];
+}
+
+interface PdfSaveResult {
+  savedOutputs: PdfSavedOutput[];
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfPreviewSession {
+  previewId: string;
+  files: Array<SelectedFile & { path: string }>;
+  combined: boolean;
+  pageCount: number;
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfOptions {
+  pageSize: string;
+  orientation: string;
+  scaling: string;
+  marginMm: number;
+  dpi: number;
+  customFilename: string;
+  title: string;
+  author: string;
+  subject: string;
+}
+
+let activePdfPreview: PdfPreviewSession | null = null;
+let activePdfPreviewUrl: string | null = null;
+
+function getPdfOptions(): PdfOptions | null {
+  const marginMm = Number(pdfMargin.value);
+  if (!Number.isFinite(marginMm) || marginMm < 0 || marginMm > 100) {
+    alert("PDF margins must be between 0 and 100 millimeters.");
+    return null;
+  }
+
+  return {
+    pageSize: pdfPageSize.value,
+    orientation: pdfOrientation.value,
+    scaling: pdfScaling.value,
+    marginMm,
+    dpi: Number(pdfDpi.value),
+    customFilename: pdfFilename.value,
+    title: pdfTitle.value,
+    author: pdfAuthor.value,
+    subject: pdfSubject.value
+  };
+}
+
+function showPdfPreviewFailures(failures: PdfInputFailure[]): void {
+  pdfPreviewErrors.replaceChildren();
+  pdfPreviewErrors.hidden = failures.length === 0;
+  if (failures.length === 0) return;
+
+  const heading = document.createElement("strong");
+  heading.textContent = `${failures.length} image(s) could not be included:`;
+  const list = document.createElement("ul");
+  for (const failure of failures) {
+    const item = document.createElement("li");
+    item.textContent = `${failure.inputPath}: ${failure.error}`;
+    list.append(item);
+  }
+  pdfPreviewErrors.append(heading, list);
+}
+
+function releasePdfPreview(): void {
+  if (activePdfPreviewUrl) {
+    URL.revokeObjectURL(activePdfPreviewUrl);
+    activePdfPreviewUrl = null;
+  }
+  activePdfPreview = null;
+  pdfPreviewFrame.removeAttribute("src");
+  pdfPreviewErrors.replaceChildren();
+  pdfPreviewErrors.hidden = true;
+}
+
+async function openPdfPreview(
+  files: Array<SelectedFile & { path: string }>,
+  combined: boolean,
+  options: PdfOptions
+): Promise<void> {
+  pdfPreviewSummary.textContent = "Preparing PDF preview…";
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  pdfPreviewFrame.removeAttribute("src");
+  pdfPreviewDialog.showModal();
+
+  try {
+    const preview = await invoke<PdfPreviewResult>("prepare_pdf_preview", {
+      inputPaths: files.map((file) => file.path),
+      combined,
+      options
+    });
+    activePdfPreview = {
+      previewId: preview.previewId,
+      files,
+      combined,
+      pageCount: preview.pageCount,
+      failedInputs: preview.failedInputs
+    };
+
+    const previewBytes = Uint8Array.from(
+      atob(preview.previewBase64),
+      (character) => character.charCodeAt(0)
+    );
+    activePdfPreviewUrl = URL.createObjectURL(
+      new Blob([previewBytes], { type: "application/pdf" })
+    );
+    pdfPreviewFrame.src = activePdfPreviewUrl;
+    pdfPreviewSummary.textContent = combined
+      ? `Previewing ${preview.pageCount} page(s) in one combined PDF.`
+      : `Previewing ${preview.pageCount} page(s) across ${preview.outputCount} separate PDF(s).`;
+    showPdfPreviewFailures(preview.failedInputs);
+    pdfPreviewSaveButton.disabled = false;
+  } catch (error) {
+    pdfPreviewSummary.textContent = `Could not prepare PDF preview: ${String(error)}`;
+    console.error("Could not prepare PDF preview:", error);
+  }
+
+  pdfPreviewCancelButton.disabled = false;
+  pdfPreviewCloseButton.disabled = false;
+}
+
+async function cancelPdfPreview(): Promise<void> {
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  const previewId = activePdfPreview?.previewId;
+  if (previewId) {
+    try {
+      await invoke("cancel_pdf_preview", { previewId });
+    } catch (error) {
+      console.error("Could not discard PDF preview:", error);
+      alert(`Could not discard PDF preview: ${String(error)}`);
+    }
+  }
+
+  releasePdfPreview();
+  if (pdfPreviewDialog.open) pdfPreviewDialog.close();
+}
+
+async function savePdfPreview(): Promise<void> {
+  if (!activePdfPreview) return;
+  const preview = activePdfPreview;
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  pdfPreviewSummary.textContent = "Saving PDF output…";
+
+  let result: PdfSaveResult;
+  try {
+    result = await invoke<PdfSaveResult>("save_pdf_preview", {
+      previewId: preview.previewId
+    });
+  } catch (error) {
+    pdfPreviewSummary.textContent = `Could not save PDF output: ${String(error)}`;
+    console.error("Could not save PDF output:", error);
+    pdfPreviewSaveButton.disabled = false;
+    pdfPreviewCancelButton.disabled = false;
+    pdfPreviewCloseButton.disabled = false;
+    return;
+  }
+
+  const outputPathByInput = new Map<string, string>();
+  for (const output of result.savedOutputs) {
+    for (const inputPath of output.inputPaths) {
+      outputPathByInput.set(inputPath, output.outputPath);
+    }
+  }
+  const failureByPath = new Map(
+    [...preview.failedInputs, ...result.failedInputs].map((failure) => [
+      failure.inputPath,
+      failure.error
+    ])
+  );
+  const fileNameByPath = new Map(preview.files.map((file) => [file.path, file.name]));
+
+  for (const file of preview.files) {
+    const outputPath = outputPathByInput.get(file.path);
+    const error = failureByPath.get(file.path);
+    if (outputPath) {
+      updateFileStatus(file.id, "completed", outputPath);
+    } else {
+      updateFileStatus(
+        file.id,
+        "failed",
+        null,
+        error || "No PDF was saved for this image."
+      );
+    }
+  }
+
+  let historyWarning = "";
+  for (const output of result.savedOutputs) {
+    try {
+      const fileName = preview.combined
+        ? `Combined PDF (${output.inputPaths.length} images)`
+        : fileNameByPath.get(output.inputPaths[0]) || output.outputPath;
+      addToHistory({
+        fileName,
+        outputFormat: "pdf",
+        outputPath: output.outputPath
+      });
+    } catch (error) {
+      historyWarning = `\nHistory could not be updated: ${String(error)}`;
+      console.error("Could not save PDF to History:", error);
+      break;
+    }
+  }
+
+  const savedPaths = result.savedOutputs.map((output) => output.outputPath);
+  const failures = [...preview.failedInputs, ...result.failedInputs];
+  const savedSummary =
+    savedPaths.length > 0
+      ? `Saved ${savedPaths.length} PDF(s):\n${savedPaths.join("\n")}`
+      : "No PDF files were saved.";
+  const failureSummary =
+    failures.length > 0
+      ? `\n\nFailed images:\n${failures
+          .map((failure) => `${failure.inputPath}: ${failure.error}`)
+          .join("\n")}`
+      : "";
+
+  updateQueue();
+  releasePdfPreview();
+  if (pdfPreviewDialog.open) pdfPreviewDialog.close();
+  alert(`${savedSummary}${failureSummary}${historyWarning}`);
+}
+
+pdfPreviewSaveButton.addEventListener("click", () => void savePdfPreview());
+pdfPreviewCancelButton.addEventListener("click", () => void cancelPdfPreview());
+pdfPreviewCloseButton.addEventListener("click", () => void cancelPdfPreview());
+pdfPreviewDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (!pdfPreviewCancelButton.disabled) {
+    void cancelPdfPreview();
+  }
+});
+
+async function convertToCombinedPdf(
+  files: Array<SelectedFile & { path: string }>,
+  options: PdfOptions
+): Promise<void> {
+  await openPdfPreview(files, true, options);
+}
+
+async function convertToSeparatePdfs(
+  files: Array<SelectedFile & { path: string }>,
+  options: PdfOptions
+): Promise<void> {
+  await openPdfPreview(files, false, options);
+}
+
 // Handle image conversion
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
-  const outputFormat = document.querySelector<HTMLSelectElement>("#output-format")!.value;
+  const selectedOutputFormat = outputFormatSelect.value;
+  const isCombinedPdf = selectedOutputFormat === "pdf-combined";
+  const outputFormat = isCombinedPdf ? "pdf" : selectedOutputFormat;
 
-  if (!["png", "jpg", "webp", "pdf"].includes(outputFormat)) {
-  alert("Please select a supported output format.");
-  return;
-}
-
-  const filesWithPaths = selectedFiles.filter(
-  (file) => file.path && file.status !== "completed"
-);
-
-  if (filesWithPaths.length === 0) {
-    alert("Please add files using Browse Files or drag and drop.");
+  if (!["png", "jpg", "webp", "bmp", "gif", "tiff", "ico", "pdf"].includes(outputFormat)) {
+    alert("Please select a supported output format.");
     return;
   }
-  // Check for files that already have the selected format
-const normalizedOutputFormat =
-  outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-const sameFormatFiles = outputFormat === "pdf"
-  ? []
-  : filesWithPaths.filter((file) => {
-  const fileExtension = file.name.split(".").pop()?.toLowerCase();
+  const filesWithPaths = selectedFiles.filter(
+    (file): file is SelectedFile & { path: string } =>
+      typeof file.path === "string" &&
+      file.path.length > 0 &&
+      (outputFormat === "pdf" || file.status !== "completed")
+  );
 
-  const normalizedFileExtension =
-    fileExtension === "jpeg" ? "jpg" : fileExtension;
+  if (filesWithPaths.length === 0) {
+    alert(
+      isCombinedPdf
+        ? "Select at least one image with a file path to combine into a PDF."
+        : "Please add files using Browse Files or drag and drop."
+    );
+    return;
+  }
 
-  return normalizedFileExtension === normalizedOutputFormat;
-});
+  const normalizedOutputFormat =
+    outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-// Ask for confirmation once if same-format files exist
-if (sameFormatFiles.length > 0) {
-  const fileCount = sameFormatFiles.length;
+  const sameFormatFiles =
+    outputFormat === "pdf"
+      ? []
+      : filesWithPaths.filter((file) => {
+          const fileExtension = file.name.split(".").pop()?.toLowerCase();
+          const normalizedFileExtension =
+            fileExtension === "jpeg" ? "jpg" : fileExtension;
 
-  const message =
-    `${fileCount} ${fileCount === 1 ? "file is" : "files are"} already in ${outputFormat.toUpperCase()} format.\n\n` +
-    `Converting ${fileCount === 1 ? "this file" : "these files"} may not provide any benefit.\n\n` +
-    `If you continue, separate copies will be created with "_converted" in their filenames.\n\n` +
-    "Do you want to continue?";
+          return normalizedFileExtension === normalizedOutputFormat;
+        });
 
-  const confirmed = await ask(message, {
-  title: "Same-format conversion",
-  kind: "warning",
-  okLabel: "Convert anyway",
-  cancelLabel: "Cancel"
-});
+  if (sameFormatFiles.length > 0) {
+    const sameFormatCount = sameFormatFiles.length;
 
-if (!confirmed) {
-  return;
-}
-}
+    const message =
+      `${sameFormatCount} ${sameFormatCount === 1 ? "file is" : "files are"} already in ${outputFormat.toUpperCase()} format.\n\n` +
+      `Converting ${sameFormatCount === 1 ? "this file" : "these files"} may not provide any benefit.\n\n` +
+      `If you continue, separate copies will be created with "_converted" in their filenames.\n\n` +
+      "Do you want to continue?";
+
+    const confirmed = await ask(message, {
+      title: "Same-format conversion",
+      kind: "warning",
+      okLabel: "Convert anyway",
+      cancelLabel: "Cancel"
+    });
+
+    if (!confirmed) return;
+  }
+
+  if (outputFormat === "pdf") {
+    const options = getPdfOptions();
+    if (!options) return;
+    if (isCombinedPdf) {
+      await convertToCombinedPdf(filesWithPaths, options);
+    } else {
+      await convertToSeparatePdfs(filesWithPaths, options);
+    }
+    return;
+  }
+
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }
   updateQueue();
 
   let successful = 0;
-let failed = 0;
-const savedPaths: string[] = [];
-const errorMessages: string[] = [];
+  let failed = 0;
+  const savedPaths: string[] = [];
+  const errorMessages: string[] = [];
 
   for (const file of filesWithPaths) {
     try {
-      const outputPath =
-  outputFormat.toLowerCase() === "pdf"
-    ? await invoke<string>("convert_image_to_pdf", {
-        inputPath: file.path
-      })
-    : await invoke<string>("convert_image", {
+      const outputPath = await invoke<string>("convert_image", {
         inputPath: file.path,
         outputFormat
       });
@@ -515,14 +919,12 @@ const errorMessages: string[] = [];
       savedPaths.push(outputPath);
       successful++;
     } catch (error) {
-  updateFileStatus(file.id, "failed", null, String(error));
-  failed++;
+      updateFileStatus(file.id, "failed", null, String(error));
+      failed++;
 
-  errorMessages.push(`${file.name}: ${String(error)}`);
-
-  console.error(`Failed to convert ${file.name}:`, error);
-}
-
+      errorMessages.push(`${file.name}: ${String(error)}`);
+      console.error(`Failed to convert ${file.name}:`, error);
+    }
     updateQueue();
   }
 
@@ -530,11 +932,11 @@ const errorMessages: string[] = [];
     savedPaths.length > 0 ? `\n\nSaved to:\n${savedPaths.join("\n")}` : "";
 
   const errorsSummary =
-  errorMessages.length > 0
-    ? `\n\nErrors:\n${errorMessages.join("\n")}`
-    : "";
+    errorMessages.length > 0
+      ? `\n\nErrors:\n${errorMessages.join("\n")}`
+      : "";
 
-alert(
-  `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
-);
+  alert(
+    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
+  );
 });

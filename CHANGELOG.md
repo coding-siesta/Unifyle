@@ -1,5 +1,35 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 4.1) — Nov 25, 2026
+**Version:** v0.1.4.1
+**Branch:** `feature/pdf-conversion`
+
+Expand image conversion support with BMP, GIF, TIFF, and ICO input and output formats.
+
+- Added BMP, GIF, TIFF, and ICO codecs to the image conversion backend.
+- Added the formats to the output selector, file picker, and conversion history filter.
+- GIF animation and multi-page TIFF conversion use the first frame or page.
+- Added conversion coverage for new formats and their use as PDF inputs.
+
+## Unifyle Dev Update (Part 6) - Nov 25, 2026
+
+**Version:** v0.1.3
+**Branch:** `feature/pdf-conversion`
+
+- **PDF Generation Controls:** Added page size (A4, A3, Letter, Legal, or original image dimensions), automatic/portrait/landscape orientation, fit/fill/original-size scaling, and a uniform custom page margin.
+- **Image Quality and Metadata:** Added 96, 150, and 300 DPI presets and PDF title, author, and subject metadata.
+- **PDF Preview:** Added an in-app preview with explicit Save PDF and Cancel actions. Separate mode previews all valid images together while saving one PDF per image; combined mode supports a custom filename.
+- **Validation:** Frontend production build and all 11 Rust PDF unit tests passed; Rust formatting and diff whitespace checks passed.
+
+## Unifyle Dev Update (Part 5) - Nov 25, 2026
+
+**Version:** v0.1.3
+**Branch:** `feature/pdf-conversion`
+
+- **Combined PDF Conversion:** Added an explicit combined mode while retaining one-PDF-per-image as the default. Combined PDFs contain one A4 page per valid image in queue order, use `combined.pdf` in the first successful image's folder, and receive a numbered name if that file already exists.
+- **Partial Failure Handling:** Invalid images are reported and skipped without preventing valid images from being written to the combined PDF. Empty selections and all-invalid selections return clear errors.
+- **Testing:** Added coverage for mixed PNG/JPG/WEBP inputs, page ordering and geometry, output naming, partial failures, and empty or all-invalid input lists.
+
 ## Unifyle Dev Update (Part 4) - Nov 25, 2026
 
 **Version:** v0.1.3

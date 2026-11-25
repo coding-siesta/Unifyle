@@ -25,6 +25,10 @@ button, select {
   font: inherit;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 button {
   cursor: pointer;
 }
@@ -461,6 +465,128 @@ button {
   font-size: 11px;
   color: #353541;
   outline: none;
+}
+
+.pdf-settings {
+  margin-top: 16px;
+  padding: 18px;
+  border: 1px solid #e8e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.pdf-settings h3 {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+
+.pdf-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pdf-setting {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pdf-setting label {
+  color: #777787;
+  font-size: 11px;
+}
+
+.pdf-setting input,
+.pdf-setting select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #e5e5ed;
+  border-radius: 7px;
+  background: white;
+  color: #353541;
+  font-size: 11px;
+}
+
+.pdf-preview-dialog {
+  width: min(900px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 20px 70px rgba(27, 28, 42, 0.28);
+}
+
+.pdf-preview-dialog::backdrop {
+  background: rgba(25, 26, 39, 0.58);
+}
+
+.pdf-preview-content {
+  display: flex;
+  max-height: calc(100vh - 32px);
+  flex-direction: column;
+  padding: 18px;
+}
+
+.pdf-preview-header,
+.pdf-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pdf-preview-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+#pdf-preview-summary {
+  margin: 12px 0;
+  color: #555565;
+  font-size: 12px;
+}
+
+#pdf-preview-frame {
+  width: 100%;
+  min-height: 55vh;
+  flex: 1;
+  border: 1px solid #e5e5ed;
+  border-radius: 7px;
+  background: #f3f3f7;
+}
+
+.pdf-preview-errors {
+  max-height: 110px;
+  margin-bottom: 12px;
+  overflow: auto;
+  color: #9c3d3d;
+  font-size: 11px;
+}
+
+.pdf-preview-errors ul {
+  margin: 5px 0 0;
+  padding-left: 20px;
+}
+
+.pdf-preview-actions {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.pdf-preview-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (min-width: 1100px) {
+  .pdf-settings-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .convert-button {
