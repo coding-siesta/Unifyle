@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import "./styles.css";
@@ -8,12 +9,14 @@ import {
   updateFileStatus,
   getConversionHistory,
   addToHistory,
-  clearHistory
+  clearHistory,
+  clearQueue,
+  removeHistoryItem,
 } from "./services/fileService";
 
 import { renderFiles } from "./components/fileQueue";
 import { setupUploadArea } from "./components/uploadArea";
-
+import { escapeHTML } from "./utils/formatters";
 const app = document.querySelector<HTMLDivElement>("#app");
 
 if (!app) {
@@ -147,8 +150,12 @@ app.innerHTML = `
               </select>
             </div>
 
+            <button class="primary-button" id="clear-queue-button" disabled>
+                  Clear Queue
+            </button>
+
             <button class="convert-button" id="convert-button" disabled>
-              Convert Files →
+                  Convert Files →
             </button>
           </div>
         </section>
@@ -170,8 +177,25 @@ app.innerHTML = `
         </div>
 
         <section class="queue-section">
-          <div id="history-list" class="file-list"></div>
-        </section>
+  <div class="section-heading">
+    <h2>Past Conversions</h2>
+    <input
+      type="text"
+      id="history-search"
+      placeholder="Search by filename..."
+      autocomplete="off"
+    />
+    <select id="history-format-filter">
+  <option value="all">All Formats</option>
+  <option value="png">PNG</option>
+  <option value="jpg">JPG</option>
+  <option value="webp">WEBP</option>
+  <option value="jpeg">JPEG</option>
+</select>
+  </div>
+
+  <div id="history-list" class="file-list"></div>
+</section>
       </section>
     </main>
   </div>
@@ -192,19 +216,38 @@ const uploadSection = document.querySelector<HTMLElement>(".upload-section")!;
 const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
 const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
-
+const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
 const queueElements = {
   fileList,
   fileCount,
-  convertButton
+  convertButton,
+  clearQueueButton,
 };
-
 function updateQueue(): void {
   renderFiles(queueElements, getSelectedFiles());
 }
 
+
 function renderHistory(): void {
   const history = getConversionHistory();
+  const searchInput = document.querySelector<HTMLInputElement>("#history-search");
+  const searchTerm = searchInput?.value.trim().toLowerCase() || "";
+
+  const formatFilter = document.querySelector<HTMLSelectElement>(
+    "#history-format-filter"
+  );
+
+  const selectedFormat = formatFilter?.value || "all";
+
+  const filteredHistory = history.filter((item) => {
+    const matchesName = item.fileName.toLowerCase().includes(searchTerm);
+
+    const matchesFormat =
+      selectedFormat === "all" ||
+      item.outputFormat.toLowerCase() === selectedFormat;
+
+    return matchesName && matchesFormat;
+  });
 
   if (history.length === 0) {
     historyList.innerHTML = `
@@ -217,26 +260,60 @@ function renderHistory(): void {
     return;
   }
 
-  historyList.innerHTML = history
+  if (filteredHistory.length === 0) {
+    historyList.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">⌕</div>
+        <p>No matching conversions</p>
+        <span>Try searching for a different filename.</span>
+      </div>
+    `;
+    return;
+  }
+
+  historyList.innerHTML = filteredHistory
     .map(
       (item) => `
-      <div class="file-row" style="justify-content: space-between; padding: 14px 16px;">
-        <div class="file-details">
-          <strong>${item.fileName} → <span style="text-transform: uppercase;">${item.outputFormat}</span></strong>
-          <span>Saved to: ${item.outputPath}</span>
-          <span style="font-size: 0.75rem; opacity: 0.65;">${item.timestamp}</span>
+        <div class="file-row" style="justify-content: space-between; padding: 14px 16px;">
+          <div class="file-details">
+            <strong>
+              ${escapeHTML(item.fileName)} →
+              <span style="text-transform: uppercase;">
+                ${escapeHTML(item.outputFormat)}
+              </span>
+            </strong>
+            <span>Saved to: ${escapeHTML(item.outputPath)}</span>
+            <span style="font-size: 0.75rem; opacity: 0.65;">
+              ${escapeHTML(item.timestamp)}
+            </span>
+          </div>
+
+          <div style="display: flex; gap: 8px;">
+            <button
+              type="button"
+              class="primary-button open-folder-btn"
+              data-path="${escapeHTML(item.outputPath)}"
+            >
+              Show in Folder
+            </button>
+
+            <button
+              type="button"
+              class="primary-button delete-history-btn"
+              data-id="${escapeHTML(item.id)}"
+            >
+              Delete
+            </button>
+          </div>
         </div>
-        <button type="button" class="primary-button open-folder-btn" data-path="${item.outputPath}">
-          Show in Folder
-        </button>
-      </div>
-    `
+      `
     )
     .join("");
 
   document.querySelectorAll<HTMLButtonElement>(".open-folder-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const targetPath = btn.getAttribute("data-path");
+
       if (targetPath) {
         try {
           await revealItemInDir(targetPath);
@@ -246,7 +323,44 @@ function renderHistory(): void {
       }
     });
   });
+
+  document.querySelectorAll<HTMLButtonElement>(".delete-history-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-id");
+
+      if (!id) return;
+
+      const confirmed = await ask(
+        "Are you sure you want to remove this record from History? The converted file will not be deleted.",
+        {
+          title: "Delete History Record",
+          kind: "warning",
+          okLabel: "Delete",
+          cancelLabel: "Cancel"
+        }
+      );
+
+      if (!confirmed) return;
+
+      removeHistoryItem(id);
+      renderHistory();
+    });
+  });
 }
+
+
+const historySearch =
+  document.querySelector<HTMLInputElement>("#history-search")!;
+
+historySearch.addEventListener("input", () => {
+  renderHistory();
+});
+const historyFormatFilter =
+  document.querySelector<HTMLSelectElement>("#history-format-filter")!;
+
+historyFormatFilter.addEventListener("change", () => {
+  renderHistory();
+});
 
 // Switch to Converter View
 converterNav.addEventListener("click", () => {
@@ -268,7 +382,19 @@ historyNav.addEventListener("click", () => {
 });
 
 // Clear History
-clearHistoryButton.addEventListener("click", () => {
+clearHistoryButton.addEventListener("click", async () => {
+  const confirmed = await ask(
+    "Are you sure you want to clear all conversion history? Your converted files will not be deleted.",
+    {
+      title: "Clear Conversion History",
+      kind: "warning",
+      okLabel: "Clear History",
+      cancelLabel: "Cancel"
+    }
+  );
+
+  if (!confirmed) return;
+
   clearHistory();
   renderHistory();
 });
@@ -284,6 +410,26 @@ setupUploadArea(uploadSection, browseButton, {
 window.addEventListener("files-updated", updateQueue);
 updateQueue();
 
+// Handle clearing the queue
+clearQueueButton.addEventListener("click", async () => {
+  if (getSelectedFiles().length === 0) return;
+
+  const confirmed = await ask(
+    "Are you sure you want to remove all files from the conversion queue?",
+    {
+      title: "Clear Conversion Queue",
+      kind: "warning",
+      okLabel: "Clear Queue",
+      cancelLabel: "Cancel"
+    }
+  );
+
+  if (!confirmed) return;
+
+  clearQueue();
+  updateQueue();
+});
+
 // Handle image conversion
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
@@ -294,13 +440,48 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
-  const filesWithPaths = selectedFiles.filter((file) => file.path);
+  const filesWithPaths = selectedFiles.filter(
+  (file) => file.path && file.status !== "completed"
+);
 
   if (filesWithPaths.length === 0) {
     alert("Please add files using Browse Files or drag and drop.");
     return;
   }
+  // Check for files that already have the selected format
+const normalizedOutputFormat =
+  outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
+const sameFormatFiles = filesWithPaths.filter((file) => {
+  const fileExtension = file.name.split(".").pop()?.toLowerCase();
+
+  const normalizedFileExtension =
+    fileExtension === "jpeg" ? "jpg" : fileExtension;
+
+  return normalizedFileExtension === normalizedOutputFormat;
+});
+
+// Ask for confirmation once if same-format files exist
+if (sameFormatFiles.length > 0) {
+  const fileCount = sameFormatFiles.length;
+
+  const message =
+    `${fileCount} ${fileCount === 1 ? "file is" : "files are"} already in ${outputFormat.toUpperCase()} format.\n\n` +
+    `Converting ${fileCount === 1 ? "this file" : "these files"} may not provide any benefit.\n\n` +
+    `If you continue, separate copies will be created with "_converted" in their filenames.\n\n` +
+    "Do you want to continue?";
+
+  const confirmed = await ask(message, {
+  title: "Same-format conversion",
+  kind: "warning",
+  okLabel: "Convert anyway",
+  cancelLabel: "Cancel"
+});
+
+if (!confirmed) {
+  return;
+}
+}
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }

@@ -1,0 +1,21 @@
+# Unifyle Development Changelog
+
+## Unifyle Dev Update (Part 3) — Nov 25, 2026
+
+**Version:** v0.1.3  
+**Branch:** `feature/queue-history-improvements`
+
+- **Queue Improvements:** Added individual file removal, Clear Queue with confirmation, duplicate-file detection for Browse Files and drag-and-drop, and skipping previously completed files (`fileQueue.ts`, `fileService.ts`, `main.ts`).
+
+- **Conversion Safety:** Added same-format conversion confirmation using Tauri native dialogs, prevented accidental output overwrites, and implemented unique output filenames (`main.ts`, `src-tauri/src/lib.rs`).
+
+- **History Improvements:** Added filename search, output format filtering, combined search and filtering, individual History record deletion, and Clear History confirmation (`main.ts`, `fileService.ts`).
+
+- **Security & Code Cleanup:** Removed duplicate Show in Folder event listeners, escaped History values before rendering, and added validation for saved History data.
+
+- **Testing:** Verified queue management, duplicate detection, conversion confirmation, unique output filenames, History search, format filtering, individual deletion, and Clear History. Production builds passed.
+
+**Up next**
+
+- **PDF Conversion:** Begin implementing image-to-PDF conversion.
+- **Testing:** Verify PDF generation, output locations, and error handling.

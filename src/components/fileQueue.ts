@@ -7,14 +7,17 @@ interface QueueElements {
   fileList: HTMLDivElement;
   fileCount: HTMLSpanElement;
   convertButton: HTMLButtonElement;
+  clearQueueButton: HTMLButtonElement;
 }
 
 export function renderFiles(
   elements: QueueElements,
   selectedFiles: SelectedFile[]
 ): void {
-  const { fileList, fileCount, convertButton } = elements;
-
+  const { fileList, fileCount, convertButton, clearQueueButton } = elements;
+  clearQueueButton.disabled =
+  selectedFiles.length === 0 ||
+  selectedFiles.some((file) => file.status === "converting");
   fileCount.textContent = `${selectedFiles.length} FILES`;
 
   convertButton.disabled =
@@ -106,21 +109,6 @@ export function renderFiles(
         } catch (error) {
           console.error("Failed to open folder:", error);
           alert(`Could not open folder: ${error}`);
-        }
-      });
-    });
-
-  fileList.querySelectorAll<HTMLButtonElement>(".reveal-button")
-    .forEach((button) => {
-      button.addEventListener("click", async () => {
-        const targetPath = button.dataset.path;
-        if (targetPath) {
-          try {
-            await revealItemInDir(targetPath);
-          } catch (error) {
-            console.error("Failed to open folder:", error);
-            alert(`Could not open folder: ${error}`);
-          }
         }
       });
     });
