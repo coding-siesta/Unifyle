@@ -1,5 +1,15 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 6) - Nov 25, 2026
+
+**Version:** v0.1.3
+**Branch:** `feature/pdf-conversion`
+
+- **PDF Generation Controls:** Added page size (A4, A3, Letter, Legal, or original image dimensions), automatic/portrait/landscape orientation, fit/fill/original-size scaling, and a uniform custom page margin.
+- **Image Quality and Metadata:** Added 96, 150, and 300 DPI presets and PDF title, author, and subject metadata.
+- **PDF Preview:** Added an in-app preview with explicit Save PDF and Cancel actions. Separate mode previews all valid images together while saving one PDF per image; combined mode supports a custom filename.
+- **Validation:** Frontend production build and all 11 Rust PDF unit tests passed; Rust formatting and diff whitespace checks passed.
+
 ## Unifyle Dev Update (Part 5) - Nov 25, 2026
 
 **Version:** v0.1.3

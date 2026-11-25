@@ -160,6 +160,66 @@ app.innerHTML = `
                   Convert Files →
             </button>
           </div>
+
+          <section id="pdf-settings" class="pdf-settings" hidden>
+            <h3>PDF settings</h3>
+            <div class="pdf-settings-grid">
+              <div id="pdf-filename-control" class="pdf-setting" hidden>
+                <label for="pdf-filename">Combined PDF filename</label>
+                <input id="pdf-filename" type="text" value="combined" maxlength="100" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-page-size">Page size</label>
+                <select id="pdf-page-size">
+                  <option value="a4" selected>A4</option>
+                  <option value="a3">A3</option>
+                  <option value="letter">Letter</option>
+                  <option value="legal">Legal</option>
+                  <option value="original">Original image dimensions (300 DPI)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-orientation">Page orientation</label>
+                <select id="pdf-orientation">
+                  <option value="automatic" selected>Automatic</option>
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-scaling">Image scaling</label>
+                <select id="pdf-scaling">
+                  <option value="fit_to_page" selected>Fit to page</option>
+                  <option value="fill_page">Fill page (crop edges)</option>
+                  <option value="original_size">Original size</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-margin">Margin (mm, all sides)</label>
+                <input id="pdf-margin" type="number" min="0" max="100" step="0.5" value="10" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-dpi">Image quality</label>
+                <select id="pdf-dpi">
+                  <option value="300" selected>High (300 DPI)</option>
+                  <option value="150">Medium (150 DPI)</option>
+                  <option value="96">Low (96 DPI)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-title">Document title</label>
+                <input id="pdf-title" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-author">Author</label>
+                <input id="pdf-author" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-subject">Subject</label>
+                <input id="pdf-subject" type="text" maxlength="200" placeholder="Optional" />
+              </div>
+            </div>
+          </section>
         </section>
       </section>
 
@@ -201,6 +261,22 @@ app.innerHTML = `
       </section>
     </main>
   </div>
+
+  <dialog id="pdf-preview-dialog" class="pdf-preview-dialog" aria-labelledby="pdf-preview-title">
+    <div class="pdf-preview-content">
+      <header class="pdf-preview-header">
+        <h2 id="pdf-preview-title">PDF preview</h2>
+        <button id="pdf-preview-close" class="primary-button" type="button" disabled>Close</button>
+      </header>
+      <p id="pdf-preview-summary" aria-live="polite">Preparing preview…</p>
+      <div id="pdf-preview-errors" class="pdf-preview-errors" hidden></div>
+      <iframe id="pdf-preview-frame" title="Generated PDF preview"></iframe>
+      <footer class="pdf-preview-actions">
+        <button id="pdf-preview-cancel" class="primary-button" type="button" disabled>Cancel</button>
+        <button id="pdf-preview-save" class="convert-button" type="button" disabled>Save PDF</button>
+      </footer>
+    </div>
+  </dialog>
 `;
 
 // Navigation & View Elements
@@ -220,6 +296,27 @@ const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
 const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
+const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
+const pdfFilenameControl = document.querySelector<HTMLElement>("#pdf-filename-control")!;
+const pdfFilename = document.querySelector<HTMLInputElement>("#pdf-filename")!;
+const pdfPageSize = document.querySelector<HTMLSelectElement>("#pdf-page-size")!;
+const pdfOrientation = document.querySelector<HTMLSelectElement>("#pdf-orientation")!;
+const pdfScaling = document.querySelector<HTMLSelectElement>("#pdf-scaling")!;
+const pdfMargin = document.querySelector<HTMLInputElement>("#pdf-margin")!;
+const pdfDpi = document.querySelector<HTMLSelectElement>("#pdf-dpi")!;
+const pdfTitle = document.querySelector<HTMLInputElement>("#pdf-title")!;
+const pdfAuthor = document.querySelector<HTMLInputElement>("#pdf-author")!;
+const pdfSubject = document.querySelector<HTMLInputElement>("#pdf-subject")!;
+const pdfPreviewDialog = document.querySelector<HTMLDialogElement>("#pdf-preview-dialog")!;
+const pdfPreviewFrame = document.querySelector<HTMLIFrameElement>("#pdf-preview-frame")!;
+const pdfPreviewSummary = document.querySelector<HTMLParagraphElement>("#pdf-preview-summary")!;
+const pdfPreviewErrors = document.querySelector<HTMLDivElement>("#pdf-preview-errors")!;
+const pdfPreviewSaveButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-save")!;
+const pdfPreviewCancelButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-cancel")!;
+const pdfPreviewCloseButton =
+  document.querySelector<HTMLButtonElement>("#pdf-preview-close")!;
 const queueElements = {
   fileList,
   fileCount,
@@ -229,6 +326,17 @@ const queueElements = {
 function updateQueue(): void {
   renderFiles(queueElements, getSelectedFiles());
 }
+
+function updatePdfSettingsVisibility(): void {
+  const selectedFormat = outputFormatSelect.value;
+  const isPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
+  pdfSettings.hidden = !isPdf;
+  pdfFilenameControl.hidden = selectedFormat !== "pdf-combined";
+  convertButton.textContent = isPdf ? "Preview PDF →" : "Convert Files →";
+}
+
+outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
+updatePdfSettingsVisibility();
 
 
 function renderHistory(): void {
@@ -433,90 +541,275 @@ clearQueueButton.addEventListener("click", async () => {
   updateQueue();
 });
 
-interface CombinedPdfResult {
-  outputPath: string;
-  includedInputPaths: string[];
-  failedInputs: Array<{ inputPath: string; error: string }>;
+interface PdfInputFailure {
+  inputPath: string;
+  error: string;
 }
 
-async function convertToCombinedPdf(
-  files: Array<SelectedFile & { path: string }>
+interface PdfPreviewResult {
+  previewId: string;
+  previewBase64: string;
+  pageCount: number;
+  outputCount: number;
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfSavedOutput {
+  outputPath: string;
+  inputPaths: string[];
+}
+
+interface PdfSaveResult {
+  savedOutputs: PdfSavedOutput[];
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfPreviewSession {
+  previewId: string;
+  files: Array<SelectedFile & { path: string }>;
+  combined: boolean;
+  pageCount: number;
+  failedInputs: PdfInputFailure[];
+}
+
+interface PdfOptions {
+  pageSize: string;
+  orientation: string;
+  scaling: string;
+  marginMm: number;
+  dpi: number;
+  customFilename: string;
+  title: string;
+  author: string;
+  subject: string;
+}
+
+let activePdfPreview: PdfPreviewSession | null = null;
+let activePdfPreviewUrl: string | null = null;
+
+function getPdfOptions(): PdfOptions | null {
+  const marginMm = Number(pdfMargin.value);
+  if (!Number.isFinite(marginMm) || marginMm < 0 || marginMm > 100) {
+    alert("PDF margins must be between 0 and 100 millimeters.");
+    return null;
+  }
+
+  return {
+    pageSize: pdfPageSize.value,
+    orientation: pdfOrientation.value,
+    scaling: pdfScaling.value,
+    marginMm,
+    dpi: Number(pdfDpi.value),
+    customFilename: pdfFilename.value,
+    title: pdfTitle.value,
+    author: pdfAuthor.value,
+    subject: pdfSubject.value
+  };
+}
+
+function showPdfPreviewFailures(failures: PdfInputFailure[]): void {
+  pdfPreviewErrors.replaceChildren();
+  pdfPreviewErrors.hidden = failures.length === 0;
+  if (failures.length === 0) return;
+
+  const heading = document.createElement("strong");
+  heading.textContent = `${failures.length} image(s) could not be included:`;
+  const list = document.createElement("ul");
+  for (const failure of failures) {
+    const item = document.createElement("li");
+    item.textContent = `${failure.inputPath}: ${failure.error}`;
+    list.append(item);
+  }
+  pdfPreviewErrors.append(heading, list);
+}
+
+function releasePdfPreview(): void {
+  if (activePdfPreviewUrl) {
+    URL.revokeObjectURL(activePdfPreviewUrl);
+    activePdfPreviewUrl = null;
+  }
+  activePdfPreview = null;
+  pdfPreviewFrame.removeAttribute("src");
+  pdfPreviewErrors.replaceChildren();
+  pdfPreviewErrors.hidden = true;
+}
+
+async function openPdfPreview(
+  files: Array<SelectedFile & { path: string }>,
+  combined: boolean,
+  options: PdfOptions
 ): Promise<void> {
-  for (const file of files) {
-    updateFileStatus(file.id, "converting");
-  }
-  updateQueue();
+  pdfPreviewSummary.textContent = "Preparing PDF preview…";
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  pdfPreviewFrame.removeAttribute("src");
+  pdfPreviewDialog.showModal();
 
-  let result: CombinedPdfResult;
   try {
-    result = await invoke<CombinedPdfResult>("convert_images_to_pdf", {
-      inputPaths: files.map((file) => file.path)
+    const preview = await invoke<PdfPreviewResult>("prepare_pdf_preview", {
+      inputPaths: files.map((file) => file.path),
+      combined,
+      options
+    });
+    activePdfPreview = {
+      previewId: preview.previewId,
+      files,
+      combined,
+      pageCount: preview.pageCount,
+      failedInputs: preview.failedInputs
+    };
+
+    const previewBytes = Uint8Array.from(
+      atob(preview.previewBase64),
+      (character) => character.charCodeAt(0)
+    );
+    activePdfPreviewUrl = URL.createObjectURL(
+      new Blob([previewBytes], { type: "application/pdf" })
+    );
+    pdfPreviewFrame.src = activePdfPreviewUrl;
+    pdfPreviewSummary.textContent = combined
+      ? `Previewing ${preview.pageCount} page(s) in one combined PDF.`
+      : `Previewing ${preview.pageCount} page(s) across ${preview.outputCount} separate PDF(s).`;
+    showPdfPreviewFailures(preview.failedInputs);
+    pdfPreviewSaveButton.disabled = false;
+  } catch (error) {
+    pdfPreviewSummary.textContent = `Could not prepare PDF preview: ${String(error)}`;
+    console.error("Could not prepare PDF preview:", error);
+  }
+
+  pdfPreviewCancelButton.disabled = false;
+  pdfPreviewCloseButton.disabled = false;
+}
+
+async function cancelPdfPreview(): Promise<void> {
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  const previewId = activePdfPreview?.previewId;
+  if (previewId) {
+    try {
+      await invoke("cancel_pdf_preview", { previewId });
+    } catch (error) {
+      console.error("Could not discard PDF preview:", error);
+      alert(`Could not discard PDF preview: ${String(error)}`);
+    }
+  }
+
+  releasePdfPreview();
+  if (pdfPreviewDialog.open) pdfPreviewDialog.close();
+}
+
+async function savePdfPreview(): Promise<void> {
+  if (!activePdfPreview) return;
+  const preview = activePdfPreview;
+  pdfPreviewSaveButton.disabled = true;
+  pdfPreviewCancelButton.disabled = true;
+  pdfPreviewCloseButton.disabled = true;
+  pdfPreviewSummary.textContent = "Saving PDF output…";
+
+  let result: PdfSaveResult;
+  try {
+    result = await invoke<PdfSaveResult>("save_pdf_preview", {
+      previewId: preview.previewId
     });
   } catch (error) {
-    for (const file of files) {
-      updateFileStatus(file.id, "failed", null, String(error));
-    }
-    console.error("Failed to create combined PDF:", error);
-    alert(`Could not create combined PDF: ${String(error)}`);
-    updateQueue();
+    pdfPreviewSummary.textContent = `Could not save PDF output: ${String(error)}`;
+    console.error("Could not save PDF output:", error);
+    pdfPreviewSaveButton.disabled = false;
+    pdfPreviewCancelButton.disabled = false;
+    pdfPreviewCloseButton.disabled = false;
     return;
   }
 
-  if (result.includedInputPaths.length === 0) {
-    const message = "No images were added to the combined PDF.";
-    for (const file of files) {
-      updateFileStatus(file.id, "failed", null, message);
+  const outputPathByInput = new Map<string, string>();
+  for (const output of result.savedOutputs) {
+    for (const inputPath of output.inputPaths) {
+      outputPathByInput.set(inputPath, output.outputPath);
     }
-    alert(message);
-    updateQueue();
-    return;
   }
-
-  const includedPaths = new Set(result.includedInputPaths);
   const failureByPath = new Map(
-    result.failedInputs.map((failure) => [failure.inputPath, failure.error])
+    [...preview.failedInputs, ...result.failedInputs].map((failure) => [
+      failure.inputPath,
+      failure.error
+    ])
   );
-  const failedInputs = [...result.failedInputs];
+  const fileNameByPath = new Map(preview.files.map((file) => [file.path, file.name]));
 
-  for (const file of files) {
+  for (const file of preview.files) {
+    const outputPath = outputPathByInput.get(file.path);
     const error = failureByPath.get(file.path);
-
-    if (error) {
-      updateFileStatus(file.id, "failed", null, error);
-    } else if (includedPaths.has(file.path)) {
-      updateFileStatus(file.id, "completed", result.outputPath);
+    if (outputPath) {
+      updateFileStatus(file.id, "completed", outputPath);
     } else {
-      const message = "This image was not included in the combined PDF.";
-      failedInputs.push({ inputPath: file.path, error: message });
-      updateFileStatus(file.id, "failed", null, message);
+      updateFileStatus(
+        file.id,
+        "failed",
+        null,
+        error || "No PDF was saved for this image."
+      );
     }
   }
 
-  const pageCount = result.includedInputPaths.length;
   let historyWarning = "";
-  try {
-    addToHistory({
-      fileName: `Combined PDF (${pageCount} ${pageCount === 1 ? "image" : "images"})`,
-      outputFormat: "pdf",
-      outputPath: result.outputPath
-    });
-  } catch (error) {
-    historyWarning = `\n\nThe PDF was saved, but could not be added to History: ${String(error)}`;
-    console.error("Could not save combined PDF to History:", error);
+  for (const output of result.savedOutputs) {
+    try {
+      const fileName = preview.combined
+        ? `Combined PDF (${output.inputPaths.length} images)`
+        : fileNameByPath.get(output.inputPaths[0]) || output.outputPath;
+      addToHistory({
+        fileName,
+        outputFormat: "pdf",
+        outputPath: output.outputPath
+      });
+    } catch (error) {
+      historyWarning = `\nHistory could not be updated: ${String(error)}`;
+      console.error("Could not save PDF to History:", error);
+      break;
+    }
   }
 
-  const skippedSummary =
-    failedInputs.length > 0
-      ? `\n\nSkipped ${failedInputs.length} image(s):\n${failedInputs
+  const savedPaths = result.savedOutputs.map((output) => output.outputPath);
+  const failures = [...preview.failedInputs, ...result.failedInputs];
+  const savedSummary =
+    savedPaths.length > 0
+      ? `Saved ${savedPaths.length} PDF(s):\n${savedPaths.join("\n")}`
+      : "No PDF files were saved.";
+  const failureSummary =
+    failures.length > 0
+      ? `\n\nFailed images:\n${failures
           .map((failure) => `${failure.inputPath}: ${failure.error}`)
           .join("\n")}`
       : "";
 
-  alert(
-    `Combined PDF created!\n\nPages: ${pageCount}\n\nSaved to:\n${result.outputPath}${skippedSummary}${historyWarning}`
-  );
-
   updateQueue();
+  releasePdfPreview();
+  if (pdfPreviewDialog.open) pdfPreviewDialog.close();
+  alert(`${savedSummary}${failureSummary}${historyWarning}`);
+}
+
+pdfPreviewSaveButton.addEventListener("click", () => void savePdfPreview());
+pdfPreviewCancelButton.addEventListener("click", () => void cancelPdfPreview());
+pdfPreviewCloseButton.addEventListener("click", () => void cancelPdfPreview());
+pdfPreviewDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (!pdfPreviewCancelButton.disabled) {
+    void cancelPdfPreview();
+  }
+});
+
+async function convertToCombinedPdf(
+  files: Array<SelectedFile & { path: string }>,
+  options: PdfOptions
+): Promise<void> {
+  await openPdfPreview(files, true, options);
+}
+
+async function convertToSeparatePdfs(
+  files: Array<SelectedFile & { path: string }>,
+  options: PdfOptions
+): Promise<void> {
+  await openPdfPreview(files, false, options);
 }
 
 // Handle image conversion
@@ -535,7 +828,7 @@ convertButton.addEventListener("click", async () => {
     (file): file is SelectedFile & { path: string } =>
       typeof file.path === "string" &&
       file.path.length > 0 &&
-      (isCombinedPdf || file.status !== "completed")
+      (outputFormat === "pdf" || file.status !== "completed")
   );
 
   if (filesWithPaths.length === 0) {
@@ -580,8 +873,14 @@ convertButton.addEventListener("click", async () => {
     if (!confirmed) return;
   }
 
-  if (isCombinedPdf) {
-    await convertToCombinedPdf(filesWithPaths);
+  if (outputFormat === "pdf") {
+    const options = getPdfOptions();
+    if (!options) return;
+    if (isCombinedPdf) {
+      await convertToCombinedPdf(filesWithPaths, options);
+    } else {
+      await convertToSeparatePdfs(filesWithPaths, options);
+    }
     return;
   }
 
@@ -597,15 +896,10 @@ convertButton.addEventListener("click", async () => {
 
   for (const file of filesWithPaths) {
     try {
-      const outputPath =
-        outputFormat === "pdf"
-          ? await invoke<string>("convert_image_to_pdf", {
-              inputPath: file.path
-            })
-          : await invoke<string>("convert_image", {
-              inputPath: file.path,
-              outputFormat
-            });
+      const outputPath = await invoke<string>("convert_image", {
+        inputPath: file.path,
+        outputFormat
+      });
 
       updateFileStatus(file.id, "completed", outputPath);
       addToHistory({
