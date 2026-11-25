@@ -104,7 +104,7 @@ app.innerHTML = `
               <div class="format-icon document">▤</div>
               <div>
                 <h3>Documents</h3>
-                <p>PDF, DOCX, TXT</p>
+                <p>PDF (to Images, Optimize), DOCX, TXT</p>
               </div>
             </article>
 
@@ -112,7 +112,7 @@ app.innerHTML = `
               <div class="format-icon image">▧</div>
               <div>
                 <h3>Images</h3>
-                <p>PNG, JPG, WEBP, BMP, GIF, TIFF, ICO</p>
+                <p>PNG, JPG, WEBP, AVIF, HEIC, BMP, GIF, TIFF, ICO</p>
                 <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
               </div>
             </article>
@@ -153,17 +153,28 @@ app.innerHTML = `
             <div class="output-control">
               <label for="output-format">Convert to</label>
               <select id="output-format">
-                <option value="png" selected>PNG</option>
-                <option value="jpg">JPG</option>
-                <option value="webp">WEBP</option>
-                <option value="bmp">BMP</option>
-                <option value="gif">GIF</option>
-                <option value="tiff">TIFF</option>
-                <option value="ico">ICO</option>
-                <option value="pdf">PDF (one per image)</option>
-                <option value="pdf-combined">PDF (combine images)</option>
-                <option value="docx" disabled>DOCX (Coming Soon)</option>
-                <option value="txt" disabled>TXT (Coming Soon)</option>
+                <optgroup label="Images">
+                  <option value="png" selected>PNG</option>
+                  <option value="jpg">JPG</option>
+                  <option value="webp">WEBP</option>
+                  <option value="avif">AVIF</option>
+                  <option value="heic" id="heic-option">HEIC</option>
+                  <option value="bmp">BMP</option>
+                  <option value="gif">GIF</option>
+                  <option value="tiff">TIFF</option>
+                  <option value="ico">ICO</option>
+                </optgroup>
+
+                <optgroup label="PDF Tools">
+                  <option value="pdf">PDF (one per image)</option>
+                  <option value="pdf-combined">PDF (combine images)</option>
+                  <option value="pdf-optimize">Optimize PDF (Compress)</option>
+                </optgroup>
+
+                <optgroup label="Documents (Coming Soon)">
+                  <option value="docx" disabled>DOCX</option>
+                  <option value="txt" disabled>TXT</option>
+                </optgroup>
               </select>
             </div>
 
@@ -176,6 +187,7 @@ app.innerHTML = `
             </button>
           </div>
 
+          <!-- IMAGE-TO-PDF SETTINGS -->
           <section id="pdf-settings" class="pdf-settings" hidden>
             <h3>PDF settings</h3>
             <div class="pdf-settings-grid">
@@ -235,6 +247,43 @@ app.innerHTML = `
               </div>
             </div>
           </section>
+
+          <!-- PDF-TO-IMAGES SETTINGS -->
+          <section id="pdf-to-img-settings" class="pdf-settings" hidden>
+            <h3>PDF to image settings</h3>
+            <div class="pdf-settings-grid">
+              <div class="pdf-setting">
+                <label for="pdf-render-dpi">Render resolution</label>
+                <select id="pdf-render-dpi">
+                  <option value="96">Screen (96 DPI — Fast &amp; Compact)</option>
+                  <option value="150" selected>Standard (150 DPI — Recommended)</option>
+                  <option value="300">Print Quality (300 DPI — Crisp Text)</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- PDF OPTIMIZE SETTINGS -->
+          <section id="pdf-optimize-settings" class="pdf-settings" hidden>
+            <h3>PDF optimization settings</h3>
+            <div class="pdf-settings-grid">
+              <div class="pdf-setting">
+                <label for="pdf-opt-preset">Compression &amp; quality</label>
+                <select id="pdf-opt-preset">
+                  <option value="light">Light — High Quality (2200px max, 85% quality)</option>
+                  <option value="balanced" selected>Balanced — Recommended (1500px max, 70% quality)</option>
+                  <option value="strong">Strong — Smallest Size (1000px max, 50% quality)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="pdf-opt-strip-meta">Document metadata</label>
+                <select id="pdf-opt-strip-meta">
+                  <option value="false" selected>Keep title, author &amp; subject</option>
+                  <option value="true">Strip document metadata</option>
+                </select>
+              </div>
+            </div>
+          </section>
         </section>
       </section>
 
@@ -264,15 +313,21 @@ app.innerHTML = `
             />
             <select id="history-format-filter">
               <option value="all">All Formats</option>
-              <option value="png">PNG</option>
-              <option value="jpg">JPG</option>
-              <option value="webp">WEBP</option>
-              <option value="jpeg">JPEG</option>
-              <option value="bmp">BMP</option>
-              <option value="gif">GIF</option>
-              <option value="tiff">TIFF</option>
-              <option value="ico">ICO</option>
-              <option value="pdf">PDF</option>
+              <optgroup label="Images">
+                <option value="png">PNG</option>
+                <option value="jpg">JPG</option>
+                <option value="webp">WEBP</option>
+                <option value="avif">AVIF</option>
+                <option value="heic">HEIC</option>
+                <option value="jpeg">JPEG</option>
+                <option value="bmp">BMP</option>
+                <option value="gif">GIF</option>
+                <option value="tiff">TIFF</option>
+                <option value="ico">ICO</option>
+              </optgroup>
+              <optgroup label="Documents">
+                <option value="pdf">PDF</option>
+              </optgroup>
             </select>
           </div>
 
@@ -308,6 +363,19 @@ if (themeSelect) {
   });
 }
 
+// Disable HEIC output option automatically if libheif feature was not compiled in
+void invoke<boolean>("is_heic_supported")
+  .then((supported) => {
+    const heicOption = document.querySelector<HTMLOptionElement>("#heic-option");
+    if (heicOption && !supported) {
+      heicOption.disabled = true;
+      heicOption.textContent = "HEIC (Requires libheif)";
+    }
+  })
+  .catch(() => {
+    // Ignore if invoked before backend init
+  });
+
 // Navigation & View Elements
 const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
 const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
@@ -325,6 +393,8 @@ const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
 const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
+
+// Image-to-PDF Settings Elements
 const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
 const pdfFilenameControl = document.querySelector<HTMLElement>("#pdf-filename-control")!;
 const pdfFilename = document.querySelector<HTMLInputElement>("#pdf-filename")!;
@@ -336,6 +406,15 @@ const pdfDpi = document.querySelector<HTMLSelectElement>("#pdf-dpi")!;
 const pdfTitle = document.querySelector<HTMLInputElement>("#pdf-title")!;
 const pdfAuthor = document.querySelector<HTMLInputElement>("#pdf-author")!;
 const pdfSubject = document.querySelector<HTMLInputElement>("#pdf-subject")!;
+
+// PDF-to-Images & PDF-Optimize Settings Elements
+const pdfToImgSettings = document.querySelector<HTMLElement>("#pdf-to-img-settings")!;
+const pdfRenderDpi = document.querySelector<HTMLSelectElement>("#pdf-render-dpi")!;
+const pdfOptimizeSettings = document.querySelector<HTMLElement>("#pdf-optimize-settings")!;
+const pdfOptPreset = document.querySelector<HTMLSelectElement>("#pdf-opt-preset")!;
+const pdfOptStripMeta = document.querySelector<HTMLSelectElement>("#pdf-opt-strip-meta")!;
+
+// PDF Preview Dialog Elements
 const pdfPreviewDialog = document.querySelector<HTMLDialogElement>("#pdf-preview-dialog")!;
 const pdfPreviewFrame = document.querySelector<HTMLIFrameElement>("#pdf-preview-frame")!;
 const pdfPreviewSummary = document.querySelector<HTMLParagraphElement>("#pdf-preview-summary")!;
@@ -354,16 +433,37 @@ const queueElements = {
   clearQueueButton
 };
 
-function updateQueue(): void {
-  renderFiles(queueElements, getSelectedFiles());
+function hasPdfFilesInQueue(): boolean {
+  return getSelectedFiles().some((file) => file.name.toLowerCase().endsWith(".pdf"));
 }
 
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
-  const isPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
-  pdfSettings.hidden = !isPdf;
+  const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
+  const isOptimize = selectedFormat === "pdf-optimize";
+  const isPdfToImg =
+    !isImageToPdf &&
+    !isOptimize &&
+    ["png", "jpg", "webp", "avif", "heic", "bmp", "tiff"].includes(selectedFormat) &&
+    hasPdfFilesInQueue();
+
+  pdfSettings.hidden = !isImageToPdf;
   pdfFilenameControl.hidden = selectedFormat !== "pdf-combined";
-  convertButton.textContent = isPdf ? "Preview PDF →" : "Convert Files →";
+  pdfOptimizeSettings.hidden = !isOptimize;
+  pdfToImgSettings.hidden = !isPdfToImg;
+
+  if (isImageToPdf) {
+    convertButton.textContent = "Preview PDF →";
+  } else if (isOptimize) {
+    convertButton.textContent = "Optimize PDF →";
+  } else {
+    convertButton.textContent = "Convert Files →";
+  }
+}
+
+function updateQueue(): void {
+  renderFiles(queueElements, getSelectedFiles());
+  updatePdfSettingsVisibility();
 }
 
 outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
@@ -609,6 +709,19 @@ interface PdfOptions {
   subject: string;
 }
 
+interface PdfToImagesResult {
+  outputDir: string;
+  savedPaths: string[];
+  pageCount: number;
+}
+
+interface PdfOptimizeResult {
+  outputPath: string;
+  originalBytes: number;
+  optimizedBytes: number;
+  imagesRecompressed: number;
+}
+
 let activePdfPreview: PdfPreviewSession | null = null;
 let activePdfPreviewUrl: string | null = null;
 
@@ -837,14 +950,34 @@ async function convertToSeparatePdfs(
   await openPdfPreview(files, false, options);
 }
 
-// Handle image conversion
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+// Handle conversion & PDF tools
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const selectedOutputFormat = outputFormatSelect.value;
   const isCombinedPdf = selectedOutputFormat === "pdf-combined";
+  const isOptimizePdf = selectedOutputFormat === "pdf-optimize";
   const outputFormat = isCombinedPdf ? "pdf" : selectedOutputFormat;
 
-  if (!["png", "jpg", "webp", "bmp", "gif", "tiff", "ico", "pdf"].includes(outputFormat)) {
+  const validFormats = [
+    "png",
+    "jpg",
+    "webp",
+    "avif",
+    "heic",
+    "bmp",
+    "gif",
+    "tiff",
+    "ico",
+    "pdf",
+    "pdf-optimize"
+  ];
+  if (!validFormats.includes(outputFormat)) {
     alert("Please select a supported output format.");
     return;
   }
@@ -865,19 +998,108 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
+  // 1. PDF Optimization Flow
+  if (isOptimizePdf) {
+    const pdfFiles = filesWithPaths.filter((file) =>
+      file.name.toLowerCase().endsWith(".pdf")
+    );
+    if (pdfFiles.length === 0) {
+      alert("Please add at least one PDF file to optimize.");
+      return;
+    }
+
+    for (const file of pdfFiles) {
+      updateFileStatus(file.id, "converting");
+    }
+    updateQueue();
+
+    let successful = 0;
+    let failed = 0;
+    const summaries: string[] = [];
+
+    for (const file of pdfFiles) {
+      try {
+        const result = await invoke<PdfOptimizeResult>("optimize_pdf", {
+          inputPath: file.path,
+          options: {
+            preset: pdfOptPreset.value,
+            stripMetadata: pdfOptStripMeta.value === "true"
+          }
+        });
+
+        updateFileStatus(file.id, "completed", result.outputPath);
+        addToHistory({
+          fileName: file.name,
+          outputFormat: "pdf",
+          outputPath: result.outputPath
+        });
+
+        const reduction =
+          result.originalBytes > 0
+            ? Math.round(
+                (1 - result.optimizedBytes / result.originalBytes) * 100
+              )
+            : 0;
+        const deltaLabel =
+          reduction >= 0 ? `-${reduction}%` : `+${Math.abs(reduction)}%`;
+
+        summaries.push(
+          `${file.name}: ${formatByteSize(result.originalBytes)} → ${formatByteSize(
+            result.optimizedBytes
+          )} (${deltaLabel}, ${result.imagesRecompressed} image(s) recompressed)\nSaved to: ${result.outputPath}`
+        );
+        successful++;
+      } catch (error) {
+        updateFileStatus(file.id, "failed", null, String(error));
+        summaries.push(`${file.name}: Failed — ${String(error)}`);
+        failed++;
+      }
+      updateQueue();
+    }
+
+    alert(
+      `PDF Optimization finished!\n\nSuccessful: ${successful}\nFailed: ${failed}\n\n${summaries.join(
+        "\n\n"
+      )}`
+    );
+    return;
+  }
+
+  // 2. Images-to-PDF Flow
+  if (outputFormat === "pdf") {
+    const imageFiles = filesWithPaths.filter(
+      (file) => !file.name.toLowerCase().endsWith(".pdf")
+    );
+    if (imageFiles.length === 0) {
+      alert("Select at least one image file to convert to PDF.");
+      return;
+    }
+    const options = getPdfOptions();
+    if (!options) return;
+    if (isCombinedPdf) {
+      await convertToCombinedPdf(imageFiles, options);
+    } else {
+      await convertToSeparatePdfs(imageFiles, options);
+    }
+    return;
+  }
+
+  // 3. Same-format warning (for non-PDF image files)
   const normalizedOutputFormat =
     outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-  const sameFormatFiles =
-    outputFormat === "pdf"
-      ? []
-      : filesWithPaths.filter((file) => {
-          const fileExtension = file.name.split(".").pop()?.toLowerCase();
-          const normalizedFileExtension =
-            fileExtension === "jpeg" ? "jpg" : fileExtension;
+  const sameFormatFiles = filesWithPaths.filter((file) => {
+    const fileExtension = file.name.split(".").pop()?.toLowerCase();
+    if (fileExtension === "pdf") return false;
+    const normalizedFileExtension =
+      fileExtension === "jpeg"
+        ? "jpg"
+        : fileExtension === "heif"
+          ? "heic"
+          : fileExtension;
 
-          return normalizedFileExtension === normalizedOutputFormat;
-        });
+    return normalizedFileExtension === normalizedOutputFormat;
+  });
 
   if (sameFormatFiles.length > 0) {
     const sameFormatCount = sameFormatFiles.length;
@@ -898,17 +1120,7 @@ convertButton.addEventListener("click", async () => {
     if (!confirmed) return;
   }
 
-  if (outputFormat === "pdf") {
-    const options = getPdfOptions();
-    if (!options) return;
-    if (isCombinedPdf) {
-      await convertToCombinedPdf(filesWithPaths, options);
-    } else {
-      await convertToSeparatePdfs(filesWithPaths, options);
-    }
-    return;
-  }
-
+  // 4. Standard Image Conversion & PDF-to-Images Flow
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }
@@ -921,19 +1133,39 @@ convertButton.addEventListener("click", async () => {
 
   for (const file of filesWithPaths) {
     try {
-      const outputPath = await invoke<string>("convert_image", {
-        inputPath: file.path,
-        outputFormat
-      });
+      if (file.name.toLowerCase().endsWith(".pdf")) {
+        const result = await invoke<PdfToImagesResult>("convert_pdf_to_images", {
+          inputPath: file.path,
+          options: {
+            outputFormat,
+            dpi: Number(pdfRenderDpi.value)
+          }
+        });
 
-      updateFileStatus(file.id, "completed", outputPath);
-      addToHistory({
-        fileName: file.name,
-        outputFormat,
-        outputPath
-      });
-      savedPaths.push(outputPath);
-      successful++;
+        const firstImagePath = result.savedPaths[0] || result.outputDir;
+        updateFileStatus(file.id, "completed", firstImagePath);
+        addToHistory({
+          fileName: `${file.name} (${result.pageCount} pages)`,
+          outputFormat,
+          outputPath: firstImagePath
+        });
+        savedPaths.push(`${result.outputDir} (${result.pageCount} page(s))`);
+        successful++;
+      } else {
+        const outputPath = await invoke<string>("convert_image", {
+          inputPath: file.path,
+          outputFormat
+        });
+
+        updateFileStatus(file.id, "completed", outputPath);
+        addToHistory({
+          fileName: file.name,
+          outputFormat,
+          outputPath
+        });
+        savedPaths.push(outputPath);
+        successful++;
+      }
     } catch (error) {
       updateFileStatus(file.id, "failed", null, String(error));
       failed++;

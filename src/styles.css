@@ -63,6 +63,7 @@
   color-scheme: dark;
 }
 
+/* Smooth fade when switching themes */
 html.theme-transition,
 html.theme-transition *,
 html.theme-transition *::before,
@@ -591,7 +592,7 @@ button {
   cursor: not-allowed;
 }
 
-/* Queue controls & Inputs */
+/* Queue controls & Dropdowns */
 
 .queue-actions {
   display: flex;
@@ -622,6 +623,21 @@ button {
   font-size: 11px;
   color: var(--text-strong);
   outline: none;
+}
+
+.output-control select optgroup,
+#history-format-filter optgroup {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-weight: 700;
+  font-style: normal;
+}
+
+.output-control select option,
+#history-format-filter option {
+  background: var(--bg-surface);
+  color: var(--text-strong);
+  font-weight: 400;
 }
 
 #history-search {
