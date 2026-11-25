@@ -1,9 +1,7 @@
-import { initTheme, setTheme, type ThemeMode } from "./services/themeservice";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import "./styles.css";
-
 
 import {
   addDroppedPaths,
@@ -13,13 +11,15 @@ import {
   addToHistory,
   clearHistory,
   clearQueue,
-  removeHistoryItem,
+  removeHistoryItem
 } from "./services/fileService";
 
+import { initTheme, setTheme, type ThemeMode } from "./services/themeservice";
 import { renderFiles } from "./components/fileQueue";
 import { setupUploadArea } from "./components/uploadArea";
 import { escapeHTML } from "./utils/formatters";
 import type { SelectedFile } from "./types/file";
+
 const app = document.querySelector<HTMLDivElement>("#app");
 
 if (!app) {
@@ -46,17 +46,17 @@ app.innerHTML = `
       </nav>
 
       <div class="sidebar-bottom">
-     <div class="sidebar-divider"></div>
-     <div class="theme-control">
-       <label for="theme-select">APPEARANCE</label>
-       <select id="theme-select">
-         <option value="system">System Default</option>
-         <option value="light">Light</option>
-         <option value="dark">Dark</option>
-       </select>
-     </div>
-     <div class="version">UNIFYLE DESKTOP <span>v0.1.0</span></div>
-   </div>
+        <div class="sidebar-divider"></div>
+        <div class="theme-control">
+          <label for="theme-select">APPEARANCE</label>
+          <select id="theme-select">
+            <option value="system">System Default</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <div class="version">UNIFYLE DESKTOP <span>v0.1.0</span></div>
+      </div>
     </aside>
 
     <main class="main-content">
@@ -168,11 +168,11 @@ app.innerHTML = `
             </div>
 
             <button class="primary-button" id="clear-queue-button" disabled>
-                  Clear Queue
+              Clear Queue
             </button>
 
             <button class="convert-button" id="convert-button" disabled>
-                  Convert Files →
+              Convert Files →
             </button>
           </div>
 
@@ -254,29 +254,30 @@ app.innerHTML = `
         </div>
 
         <section class="queue-section">
-  <div class="section-heading">
-    <h2>Past Conversions</h2>
-    <input
-      type="text"
-      id="history-search"
-      placeholder="Search by filename..."
-      autocomplete="off"
-    />
-    <select id="history-format-filter">
-  <option value="all">All Formats</option>
-  <option value="png">PNG</option>
-  <option value="jpg">JPG</option>
-  <option value="webp">WEBP</option>
-  <option value="jpeg">JPEG</option>
-  <option value="bmp">BMP</option>
-  <option value="gif">GIF</option>
-  <option value="tiff">TIFF</option>
-  <option value="ico">ICO</option>
-</select>
-  </div>
+          <div class="section-heading">
+            <h2>Past Conversions</h2>
+            <input
+              type="text"
+              id="history-search"
+              placeholder="Search by filename..."
+              autocomplete="off"
+            />
+            <select id="history-format-filter">
+              <option value="all">All Formats</option>
+              <option value="png">PNG</option>
+              <option value="jpg">JPG</option>
+              <option value="webp">WEBP</option>
+              <option value="jpeg">JPEG</option>
+              <option value="bmp">BMP</option>
+              <option value="gif">GIF</option>
+              <option value="tiff">TIFF</option>
+              <option value="ico">ICO</option>
+              <option value="pdf">PDF</option>
+            </select>
+          </div>
 
-  <div id="history-list" class="file-list"></div>
-</section>
+          <div id="history-list" class="file-list"></div>
+        </section>
       </section>
     </main>
   </div>
@@ -298,8 +299,7 @@ app.innerHTML = `
   </dialog>
 `;
 
-// Navigation & View Elements
-const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
+// Theme Initialization & Selector
 const themeSelect = document.querySelector<HTMLSelectElement>("#theme-select");
 if (themeSelect) {
   themeSelect.value = initTheme();
@@ -307,6 +307,9 @@ if (themeSelect) {
     setTheme(themeSelect.value as ThemeMode);
   });
 }
+
+// Navigation & View Elements
+const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
 const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
 const converterView = document.querySelector<HTMLElement>("#converter-view")!;
 const historyView = document.querySelector<HTMLElement>("#history-view")!;
@@ -343,12 +346,14 @@ const pdfPreviewCancelButton =
   document.querySelector<HTMLButtonElement>("#pdf-preview-cancel")!;
 const pdfPreviewCloseButton =
   document.querySelector<HTMLButtonElement>("#pdf-preview-close")!;
+
 const queueElements = {
   fileList,
   fileCount,
   convertButton,
-  clearQueueButton,
+  clearQueueButton
 };
+
 function updateQueue(): void {
   renderFiles(queueElements, getSelectedFiles());
 }
@@ -364,7 +369,6 @@ function updatePdfSettingsVisibility(): void {
 outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
 updatePdfSettingsVisibility();
 
-
 function renderHistory(): void {
   const history = getConversionHistory();
   const searchInput = document.querySelector<HTMLInputElement>("#history-search");
@@ -373,12 +377,10 @@ function renderHistory(): void {
   const formatFilter = document.querySelector<HTMLSelectElement>(
     "#history-format-filter"
   );
-
   const selectedFormat = formatFilter?.value || "all";
 
   const filteredHistory = history.filter((item) => {
     const matchesName = item.fileName.toLowerCase().includes(searchTerm);
-
     const matchesFormat =
       selectedFormat === "all" ||
       item.outputFormat.toLowerCase() === selectedFormat;
@@ -485,16 +487,13 @@ function renderHistory(): void {
   });
 }
 
-
-const historySearch =
-  document.querySelector<HTMLInputElement>("#history-search")!;
-
+const historySearch = document.querySelector<HTMLInputElement>("#history-search")!;
 historySearch.addEventListener("input", () => {
   renderHistory();
 });
+
 const historyFormatFilter =
   document.querySelector<HTMLSelectElement>("#history-format-filter")!;
-
 historyFormatFilter.addEventListener("change", () => {
   renderHistory();
 });
