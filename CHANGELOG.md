@@ -5,9 +5,10 @@
 **Version:** v0.1.3
 **Branch:** `feature/pdf-conversion`
 
-- **PDF Conversion:** Added image-to-PDF conversion with a centered, proportionally scaled image on an A4 page, unique output filenames, and background processing (`src-tauri/src/lib.rs`).
+- **PDF Conversion:** Added one-PDF-per-image conversion with aspect-ratio-preserving A4 placement, unique output filenames created without overwriting existing files, and background processing (`src-tauri/src/lib.rs`).
 - **Conversion UI:** Enabled PDF as an output format and included per-file conversion errors in the completion summary (`src/main.ts`).
-- **Testing:** Frontend production build, Rust backend check, and diff whitespace check passed.
+- **PDF Tests:** Verified PNG, JPG, and WEBP conversion, portrait and landscape placement, a 24-megapixel image, separate outputs for multiple images, existing-file and concurrent-write protection, and clear errors for corrupt, unsupported, or missing inputs.
+- **Validation:** Rust unit tests, Rust formatting, frontend production build, and diff whitespace check passed.
 
 ## Unifyle Dev Update (Part 3) — Nov 25, 2026
 
