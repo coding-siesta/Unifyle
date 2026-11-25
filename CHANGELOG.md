@@ -1,5 +1,14 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 4) - Nov 25, 2026
+
+**Version:** v0.1.3
+**Branch:** `feature/pdf-conversion`
+
+- **PDF Conversion:** Added image-to-PDF conversion with a centered, proportionally scaled image on an A4 page, unique output filenames, and background processing (`src-tauri/src/lib.rs`).
+- **Conversion UI:** Enabled PDF as an output format and included per-file conversion errors in the completion summary (`src/main.ts`).
+- **Testing:** Frontend production build, Rust backend check, and diff whitespace check passed.
+
 ## Unifyle Dev Update (Part 3) — Nov 25, 2026
 
 **Version:** v0.1.3  

@@ -144,7 +144,7 @@ app.innerHTML = `
                 <option value="png" selected>PNG</option>
                 <option value="jpg">JPG</option>
                 <option value="webp">WEBP</option>
-                <option value="pdf" disabled>PDF (Coming Soon)</option>
+                <option value="pdf">PDF</option>
                 <option value="docx" disabled>DOCX (Coming Soon)</option>
                 <option value="txt" disabled>TXT (Coming Soon)</option>
               </select>
@@ -435,10 +435,10 @@ convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const outputFormat = document.querySelector<HTMLSelectElement>("#output-format")!.value;
 
-  if (!["png", "jpg", "webp"].includes(outputFormat)) {
-    alert("Please select PNG, JPG, or WEBP.");
-    return;
-  }
+  if (!["png", "jpg", "webp", "pdf"].includes(outputFormat)) {
+  alert("Please select a supported output format.");
+  return;
+}
 
   const filesWithPaths = selectedFiles.filter(
   (file) => file.path && file.status !== "completed"
@@ -452,7 +452,9 @@ convertButton.addEventListener("click", async () => {
 const normalizedOutputFormat =
   outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-const sameFormatFiles = filesWithPaths.filter((file) => {
+const sameFormatFiles = outputFormat === "pdf"
+  ? []
+  : filesWithPaths.filter((file) => {
   const fileExtension = file.name.split(".").pop()?.toLowerCase();
 
   const normalizedFileExtension =
@@ -488,12 +490,18 @@ if (!confirmed) {
   updateQueue();
 
   let successful = 0;
-  let failed = 0;
-  const savedPaths: string[] = [];
+let failed = 0;
+const savedPaths: string[] = [];
+const errorMessages: string[] = [];
 
   for (const file of filesWithPaths) {
     try {
-      const outputPath = await invoke<string>("convert_image", {
+      const outputPath =
+  outputFormat.toLowerCase() === "pdf"
+    ? await invoke<string>("convert_image_to_pdf", {
+        inputPath: file.path
+      })
+    : await invoke<string>("convert_image", {
         inputPath: file.path,
         outputFormat
       });
@@ -507,10 +515,13 @@ if (!confirmed) {
       savedPaths.push(outputPath);
       successful++;
     } catch (error) {
-      updateFileStatus(file.id, "failed", null, String(error));
-      failed++;
-      console.error(`Failed to convert ${file.name}:`, error);
-    }
+  updateFileStatus(file.id, "failed", null, String(error));
+  failed++;
+
+  errorMessages.push(`${file.name}: ${String(error)}`);
+
+  console.error(`Failed to convert ${file.name}:`, error);
+}
 
     updateQueue();
   }
@@ -518,7 +529,12 @@ if (!confirmed) {
   const pathsSummary =
     savedPaths.length > 0 ? `\n\nSaved to:\n${savedPaths.join("\n")}` : "";
 
-  alert(
-    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}`
-  );
+  const errorsSummary =
+  errorMessages.length > 0
+    ? `\n\nErrors:\n${errorMessages.join("\n")}`
+    : "";
+
+alert(
+  `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
+);
 });
