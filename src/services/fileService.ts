@@ -60,3 +60,36 @@ export function removeFile(id: number): void {
 export function clearFiles(): void {
   selectedFiles = [];
 }
+// Add to the bottom of src/services/fileService.ts
+export interface HistoryItem {
+  id: string;
+  fileName: string;
+  outputFormat: string;
+  outputPath: string;
+  timestamp: string;
+}
+
+const HISTORY_KEY = "unifyle_conversion_history";
+
+export function getConversionHistory(): HistoryItem[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addToHistory(item: Omit<HistoryItem, "id" | "timestamp">): void {
+  const history = getConversionHistory();
+  history.unshift({
+    ...item,
+    id: crypto.randomUUID(),
+    timestamp: new Date().toLocaleString()
+  });
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+}
+
+export function clearHistory(): void {
+  localStorage.removeItem(HISTORY_KEY);
+}

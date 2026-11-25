@@ -1,4 +1,4 @@
-
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { SelectedFile } from "../types/file";
 import { formatSize, escapeHTML } from "../utils/formatters";
 import { removeFile } from "../services/fileService";
@@ -54,20 +54,38 @@ export function renderFiles(
       extraInfo = escapeHTML(file.error);
     }
 
+    const revealButton =
+      file.status === "completed" && file.outputPath
+        ? `
+          <button
+            type="button"
+            class="primary-button reveal-button"
+            data-path="${escapeHTML(file.outputPath)}"
+            title="Show converted file in folder"
+            style="padding: 6px 12px; font-size: 0.8rem;"
+          >
+            Show in Folder
+          </button>
+        `
+        : "";
+
     return `
       <div class="file-row">
         <div class="file-icon">▤</div>
 
         <div class="file-details">
           <strong>${escapeHTML(file.name)}</strong>
-          <span title="${escapeHTML(extraInfo)}">${extraInfo}</span>
+          <span title="${extraInfo}">${extraInfo}</span>
         </div>
+
+        ${revealButton}
 
         <span class="file-status ${statusClass}">
           ${statusLabels[file.status]}
         </span>
 
         <button
+          type="button"
           class="remove-button"
           data-id="${file.id}"
           title="Remove file"
@@ -76,6 +94,36 @@ export function renderFiles(
       </div>
     `;
   }).join("");
+
+  fileList.querySelectorAll<HTMLButtonElement>(".reveal-button")
+    .forEach((button) => {
+      button.addEventListener("click", async () => {
+        const targetPath = button.dataset.path;
+        if (!targetPath) return;
+
+        try {
+          await revealItemInDir(targetPath);
+        } catch (error) {
+          console.error("Failed to open folder:", error);
+          alert(`Could not open folder: ${error}`);
+        }
+      });
+    });
+
+  fileList.querySelectorAll<HTMLButtonElement>(".reveal-button")
+    .forEach((button) => {
+      button.addEventListener("click", async () => {
+        const targetPath = button.dataset.path;
+        if (targetPath) {
+          try {
+            await revealItemInDir(targetPath);
+          } catch (error) {
+            console.error("Failed to open folder:", error);
+            alert(`Could not open folder: ${error}`);
+          }
+        }
+      });
+    });
 
   fileList.querySelectorAll<HTMLButtonElement>(".remove-button")
     .forEach((button) => {
@@ -86,4 +134,3 @@ export function renderFiles(
       });
     });
 }
-

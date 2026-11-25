@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import "./styles.css";
 
 import {
   addDroppedPaths,
   getSelectedFiles,
-  updateFileStatus
+  updateFileStatus,
+  getConversionHistory,
+  addToHistory,
+  clearHistory
 } from "./services/fileService";
 
 import { renderFiles } from "./components/fileQueue";
@@ -17,7 +21,6 @@ if (!app) {
 }
 
 app.innerHTML = `
-
   <div class="app-layout">
     <aside class="sidebar">
       <div class="brand">
@@ -28,7 +31,7 @@ app.innerHTML = `
       <div class="nav-label">WORKSPACE</div>
 
       <nav>
-        <button class="nav-item active">
+        <button class="nav-item active" id="converter-nav">
           <span>▦</span> Converter
         </button>
         <button class="nav-item" id="history-nav">
@@ -44,13 +47,14 @@ app.innerHTML = `
 
     <main class="main-content">
       <header class="topbar">
-        <span>Workspace / <strong>Converter</strong></span>
+        <span id="breadcrumb">Workspace / <strong>Converter</strong></span>
         <div class="status">
           <span class="status-dot"></span> Ready to convert
         </div>
       </header>
 
-      <section class="dashboard">
+      <!-- CONVERTER VIEW -->
+      <section class="dashboard" id="converter-view">
         <div class="heading">
           <div>
             <p class="eyebrow">FILE MANAGEMENT</p>
@@ -134,12 +138,12 @@ app.innerHTML = `
             <div class="output-control">
               <label for="output-format">Convert to</label>
               <select id="output-format">
-                <option value="pdf">PDF</option>
-                <option value="docx">DOCX</option>
-                <option value="txt">TXT</option>
-                <option value="png">PNG</option>
+                <option value="png" selected>PNG</option>
                 <option value="jpg">JPG</option>
                 <option value="webp">WEBP</option>
+                <option value="pdf" disabled>PDF (Coming Soon)</option>
+                <option value="docx" disabled>DOCX (Coming Soon)</option>
+                <option value="txt" disabled>TXT (Coming Soon)</option>
               </select>
             </div>
 
@@ -147,34 +151,127 @@ app.innerHTML = `
               Convert Files →
             </button>
           </div>
-          <p class="prototype-note">
-            Conversion engine is not connected yet. This is the first UI prototype.
-          </p>
+        </section>
+      </section>
+
+      <!-- HISTORY VIEW -->
+      <section class="dashboard" id="history-view" style="display: none;">
+        <div class="heading" style="display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <p class="eyebrow">ACTIVITY LOG</p>
+            <h1>Conversion History</h1>
+            <p class="subtitle">
+              View past conversions and locate your saved files.
+            </p>
+          </div>
+          <button class="primary-button" id="clear-history-button">
+            Clear History
+          </button>
+        </div>
+
+        <section class="queue-section">
+          <div id="history-list" class="file-list"></div>
         </section>
       </section>
     </main>
   </div>
 `;
 
+// Navigation & View Elements
+const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
+const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
+const converterView = document.querySelector<HTMLElement>("#converter-view")!;
+const historyView = document.querySelector<HTMLElement>("#history-view")!;
+const breadcrumb = document.querySelector<HTMLSpanElement>("#breadcrumb")!;
+const historyList = document.querySelector<HTMLDivElement>("#history-list")!;
+const clearHistoryButton = document.querySelector<HTMLButtonElement>("#clear-history-button")!;
 
-const fileInput = document.querySelector<HTMLInputElement>("#file-input")!;
+// Converter Elements
 const browseButton = document.querySelector<HTMLButtonElement>("#browse-button")!;
 const uploadSection = document.querySelector<HTMLElement>(".upload-section")!;
 const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
 const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 
-// Queue elements
 const queueElements = {
   fileList,
   fileCount,
   convertButton
 };
 
-// Refresh the displayed queue
 function updateQueue(): void {
   renderFiles(queueElements, getSelectedFiles());
 }
+
+function renderHistory(): void {
+  const history = getConversionHistory();
+
+  if (history.length === 0) {
+    historyList.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">◷</div>
+        <p>No conversion history yet</p>
+        <span>Completed conversions will appear here.</span>
+      </div>
+    `;
+    return;
+  }
+
+  historyList.innerHTML = history
+    .map(
+      (item) => `
+      <div class="file-row" style="justify-content: space-between; padding: 14px 16px;">
+        <div class="file-details">
+          <strong>${item.fileName} → <span style="text-transform: uppercase;">${item.outputFormat}</span></strong>
+          <span>Saved to: ${item.outputPath}</span>
+          <span style="font-size: 0.75rem; opacity: 0.65;">${item.timestamp}</span>
+        </div>
+        <button type="button" class="primary-button open-folder-btn" data-path="${item.outputPath}">
+          Show in Folder
+        </button>
+      </div>
+    `
+    )
+    .join("");
+
+  document.querySelectorAll<HTMLButtonElement>(".open-folder-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetPath = btn.getAttribute("data-path");
+      if (targetPath) {
+        try {
+          await revealItemInDir(targetPath);
+        } catch (err) {
+          alert(`Could not open folder: ${err}`);
+        }
+      }
+    });
+  });
+}
+
+// Switch to Converter View
+converterNav.addEventListener("click", () => {
+  converterNav.classList.add("active");
+  historyNav.classList.remove("active");
+  converterView.style.display = "block";
+  historyView.style.display = "none";
+  breadcrumb.innerHTML = `Workspace / <strong>Converter</strong>`;
+});
+
+// Switch to History View
+historyNav.addEventListener("click", () => {
+  historyNav.classList.add("active");
+  converterNav.classList.remove("active");
+  converterView.style.display = "none";
+  historyView.style.display = "block";
+  breadcrumb.innerHTML = `Workspace / <strong>History</strong>`;
+  renderHistory();
+});
+
+// Clear History
+clearHistoryButton.addEventListener("click", () => {
+  clearHistory();
+  renderHistory();
+});
 
 // Initialize file browsing and drag and drop
 setupUploadArea(uploadSection, browseButton, {
@@ -184,29 +281,16 @@ setupUploadArea(uploadSection, browseButton, {
   }
 });
 
-// Refresh queue when files are removed
 window.addEventListener("files-updated", updateQueue);
-
-// Initial queue display
 updateQueue();
-
-
 
 // Handle image conversion
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
-
-  const outputFormat = document.querySelector<HTMLSelectElement>(
-    "#output-format"
-  )!.value;
+  const outputFormat = document.querySelector<HTMLSelectElement>("#output-format")!.value;
 
   if (!["png", "jpg", "webp"].includes(outputFormat)) {
     alert("Please select PNG, JPG, or WEBP.");
-    return;
-  }
-
-  if (selectedFiles.length === 0) {
-    alert("Please add files first.");
     return;
   }
 
@@ -220,11 +304,11 @@ convertButton.addEventListener("click", async () => {
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }
-
   updateQueue();
 
   let successful = 0;
   let failed = 0;
+  const savedPaths: string[] = [];
 
   for (const file of filesWithPaths) {
     try {
@@ -234,20 +318,26 @@ convertButton.addEventListener("click", async () => {
       });
 
       updateFileStatus(file.id, "completed", outputPath);
+      addToHistory({
+        fileName: file.name,
+        outputFormat,
+        outputPath
+      });
+      savedPaths.push(outputPath);
       successful++;
     } catch (error) {
       updateFileStatus(file.id, "failed", null, String(error));
       failed++;
-
       console.error(`Failed to convert ${file.name}:`, error);
     }
 
     updateQueue();
   }
 
+  const pathsSummary =
+    savedPaths.length > 0 ? `\n\nSaved to:\n${savedPaths.join("\n")}` : "";
+
   alert(
-    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}`
+    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}`
   );
 });
-
-
