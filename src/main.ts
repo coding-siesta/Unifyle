@@ -1,7 +1,9 @@
+import { initTheme, setTheme, type ThemeMode } from "./services/themeservice";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import "./styles.css";
+
 
 import {
   addDroppedPaths,
@@ -44,9 +46,17 @@ app.innerHTML = `
       </nav>
 
       <div class="sidebar-bottom">
-        <div class="sidebar-divider"></div>
-        <div class="version">UNIFYLE DESKTOP <span>v0.1.0</span></div>
-      </div>
+     <div class="sidebar-divider"></div>
+     <div class="theme-control">
+       <label for="theme-select">APPEARANCE</label>
+       <select id="theme-select">
+         <option value="system">System Default</option>
+         <option value="light">Light</option>
+         <option value="dark">Dark</option>
+       </select>
+     </div>
+     <div class="version">UNIFYLE DESKTOP <span>v0.1.0</span></div>
+   </div>
     </aside>
 
     <main class="main-content">
@@ -290,6 +300,13 @@ app.innerHTML = `
 
 // Navigation & View Elements
 const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
+const themeSelect = document.querySelector<HTMLSelectElement>("#theme-select");
+if (themeSelect) {
+  themeSelect.value = initTheme();
+  themeSelect.addEventListener("change", () => {
+    setTheme(themeSelect.value as ThemeMode);
+  });
+}
 const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
 const converterView = document.querySelector<HTMLElement>("#converter-view")!;
 const historyView = document.querySelector<HTMLElement>("#history-view")!;
