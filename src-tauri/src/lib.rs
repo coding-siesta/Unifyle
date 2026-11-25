@@ -35,6 +35,10 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
         "png" => (ImageFormat::Png, "png"),
         "jpg" | "jpeg" => (ImageFormat::Jpeg, "jpg"),
         "webp" => (ImageFormat::WebP, "webp"),
+        "bmp" => (ImageFormat::Bmp, "bmp"),
+        "gif" => (ImageFormat::Gif, "gif"),
+        "tif" | "tiff" => (ImageFormat::Tiff, "tiff"),
+        "ico" => (ImageFormat::Ico, "ico"),
         _ => return Err(format!("Unsupported output format: {}", output_format)),
     };
 
@@ -44,10 +48,10 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let normalized_input_ext = if input_ext == "jpeg" {
-        "jpg"
-    } else {
-        &input_ext
+    let normalized_input_ext = match input_ext.as_str() {
+        "jpeg" => "jpg",
+        "tif" => "tiff",
+        _ => input_ext.as_str(),
     };
 
     let parent = input.parent().unwrap_or_else(|| Path::new(""));
@@ -80,6 +84,10 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
         img.to_rgb8()
             .save_with_format(&output, format)
             .map_err(|err| format!("Could not save JPEG: {}", err))?;
+    } else if format == ImageFormat::Ico {
+        img.to_rgba8()
+            .save_with_format(&output, format)
+            .map_err(|err| format!("Could not save ICO: {}", err))?;
     } else {
         img.save_with_format(&output, format)
             .map_err(|err| format!("Could not save image: {}", err))?;
@@ -783,7 +791,11 @@ mod tests {
     fn write_rgb_image(path: &Path, format: ImageFormat, width: u32, height: u32) {
         let image =
             DynamicImage::ImageRgb8(ImageBuffer::from_pixel(width, height, Rgb([25, 100, 200])));
-        image.save_with_format(path, format).unwrap();
+        if format == ImageFormat::Ico {
+            image.to_rgba8().save_with_format(path, format).unwrap();
+        } else {
+            image.save_with_format(path, format).unwrap();
+        }
     }
 
     fn pdf_info_text(document: &Document, key: &[u8]) -> String {
@@ -883,6 +895,46 @@ mod tests {
 
             assert!(Path::new(&output).is_file());
             assert_a4_page_and_image_placement(Path::new(&output), 600, 1200);
+        }
+    }
+
+    #[test]
+    fn converts_bmp_gif_tiff_and_ico_images() {
+        let directory = TestDirectory::new();
+        let formats = [
+            ("bitmap.bmp", ImageFormat::Bmp),
+            ("animation.gif", ImageFormat::Gif),
+            ("multipage.tiff", ImageFormat::Tiff),
+            ("icon.ico", ImageFormat::Ico),
+        ];
+
+        for (filename, format) in formats {
+            let input = directory.path().join(filename);
+            write_rgb_image(&input, format, 64, 64);
+
+            let png_output = convert_image_sync(input.to_str().unwrap(), "png").unwrap();
+            assert_eq!(
+                image::guess_format(&std::fs::read(&png_output).unwrap()).unwrap(),
+                ImageFormat::Png
+            );
+
+            let pdf_output = create_single_image_pdf(input.to_str().unwrap()).unwrap();
+            assert_a4_page_and_image_placement(Path::new(&pdf_output), 64, 64);
+        }
+
+        let bmp_input = directory.path().join("output-source.bmp");
+        write_rgb_image(&bmp_input, ImageFormat::Bmp, 64, 64);
+        for (extension, format) in [
+            ("bmp", ImageFormat::Bmp),
+            ("gif", ImageFormat::Gif),
+            ("tiff", ImageFormat::Tiff),
+            ("ico", ImageFormat::Ico),
+        ] {
+            let output = convert_image_sync(bmp_input.to_str().unwrap(), extension).unwrap();
+            assert_eq!(
+                image::guess_format(&std::fs::read(output).unwrap()).unwrap(),
+                format
+            );
         }
     }
 

@@ -1,5 +1,16 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 4.1) — Nov 25, 2026
+**Version:** v0.1.4.1
+**Branch:** `feature/pdf-conversion`
+
+Expand image conversion support with BMP, GIF, TIFF, and ICO input and output formats.
+
+- Added BMP, GIF, TIFF, and ICO codecs to the image conversion backend.
+- Added the formats to the output selector, file picker, and conversion history filter.
+- GIF animation and multi-page TIFF conversion use the first frame or page.
+- Added conversion coverage for new formats and their use as PDF inputs.
+
 ## Unifyle Dev Update (Part 6) - Nov 25, 2026
 
 **Version:** v0.1.3

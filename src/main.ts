@@ -102,7 +102,8 @@ app.innerHTML = `
               <div class="format-icon image">▧</div>
               <div>
                 <h3>Images</h3>
-                <p>PNG, JPG, WEBP</p>
+                <p>PNG, JPG, WEBP, BMP, GIF, TIFF, ICO</p>
+                <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
               </div>
             </article>
 
@@ -145,6 +146,10 @@ app.innerHTML = `
                 <option value="png" selected>PNG</option>
                 <option value="jpg">JPG</option>
                 <option value="webp">WEBP</option>
+                <option value="bmp">BMP</option>
+                <option value="gif">GIF</option>
+                <option value="tiff">TIFF</option>
+                <option value="ico">ICO</option>
                 <option value="pdf">PDF (one per image)</option>
                 <option value="pdf-combined">PDF (combine images)</option>
                 <option value="docx" disabled>DOCX (Coming Soon)</option>
@@ -253,6 +258,10 @@ app.innerHTML = `
   <option value="jpg">JPG</option>
   <option value="webp">WEBP</option>
   <option value="jpeg">JPEG</option>
+  <option value="bmp">BMP</option>
+  <option value="gif">GIF</option>
+  <option value="tiff">TIFF</option>
+  <option value="ico">ICO</option>
 </select>
   </div>
 
@@ -819,7 +828,7 @@ convertButton.addEventListener("click", async () => {
   const isCombinedPdf = selectedOutputFormat === "pdf-combined";
   const outputFormat = isCombinedPdf ? "pdf" : selectedOutputFormat;
 
-  if (!["png", "jpg", "webp", "pdf"].includes(outputFormat)) {
+  if (!["png", "jpg", "webp", "bmp", "gif", "tiff", "ico", "pdf"].includes(outputFormat)) {
     alert("Please select a supported output format.");
     return;
   }

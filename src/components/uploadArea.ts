@@ -19,7 +19,17 @@ export function setupUploadArea(
         filters: [
           {
             name: "Supported Images",
-            extensions: ["png", "jpg", "jpeg", "webp"]
+            extensions: [
+              "png",
+              "jpg",
+              "jpeg",
+              "webp",
+              "bmp",
+              "gif",
+              "tif",
+              "tiff",
+              "ico"
+            ]
           }
         ]
       });
