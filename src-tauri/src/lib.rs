@@ -1,5 +1,6 @@
-use image::ImageFormat;
+use image::{DynamicImage, ImageFormat};
 use printpdf::{Mm, Op, PdfDocument, PdfPage, PdfSaveOptions, Pt, RawImage, XObjectTransform};
+use serde::Serialize;
 use std::fs::OpenOptions;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -90,9 +91,112 @@ async fn convert_image_to_pdf(input_path: String) -> Result<String, String> {
         .map_err(|e| format!("Background task failed: {}", e))?
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CombinedPdfResult {
+    output_path: String,
+    included_input_paths: Vec<String>,
+    failed_inputs: Vec<CombinedPdfInputFailure>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CombinedPdfInputFailure {
+    input_path: String,
+    error: String,
+}
+
+#[tauri::command]
+async fn convert_images_to_pdf(input_paths: Vec<String>) -> Result<CombinedPdfResult, String> {
+    tauri::async_runtime::spawn_blocking(move || create_combined_pdf(input_paths))
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))?
+}
+
 fn create_single_image_pdf(input_path: &str) -> Result<String, String> {
     let input = PathBuf::from(input_path);
+    let img = open_image_for_pdf(&input)?;
+    let mut doc = PdfDocument::new("Unifyle Image PDF");
+    let page = create_pdf_page(&mut doc, img, &input)?;
+    let mut warnings = Vec::new();
+    let pdf_bytes = doc
+        .with_pages(vec![page])
+        .save(&PdfSaveOptions::default(), &mut warnings);
 
+    let parent = input.parent().unwrap_or(Path::new(""));
+    let stem = input
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("converted");
+    let output = write_pdf_without_overwriting(parent, stem, &pdf_bytes)?;
+
+    Ok(output.to_string_lossy().into_owned())
+}
+
+fn create_combined_pdf(input_paths: Vec<String>) -> Result<CombinedPdfResult, String> {
+    if input_paths.is_empty() {
+        return Err("Select at least one image to combine into a PDF.".to_string());
+    }
+
+    let mut doc = PdfDocument::new("Unifyle Combined Images");
+    let mut pages = Vec::with_capacity(input_paths.len());
+    let mut included_input_paths = Vec::with_capacity(input_paths.len());
+    let mut failed_inputs = Vec::new();
+    let mut output_directory = None;
+
+    for input_path in input_paths {
+        let input = PathBuf::from(&input_path);
+        let img = match open_image_for_pdf(&input) {
+            Ok(img) => img,
+            Err(error) => {
+                failed_inputs.push(CombinedPdfInputFailure { input_path, error });
+                continue;
+            }
+        };
+
+        let page = match create_pdf_page(&mut doc, img, &input) {
+            Ok(page) => page,
+            Err(error) => {
+                failed_inputs.push(CombinedPdfInputFailure { input_path, error });
+                continue;
+            }
+        };
+
+        if output_directory.is_none() {
+            output_directory = Some(input.parent().unwrap_or(Path::new("")).to_path_buf());
+        }
+        included_input_paths.push(input_path);
+        pages.push(page);
+    }
+
+    if pages.is_empty() {
+        let failures = failed_inputs
+            .iter()
+            .map(|failure| format!("{}: {}", failure.input_path, failure.error))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!(
+            "Could not create a combined PDF because none of the selected images could be added.\n{}",
+            failures
+        ));
+    }
+
+    let mut warnings = Vec::new();
+    let pdf_bytes = doc
+        .with_pages(pages)
+        .save(&PdfSaveOptions::default(), &mut warnings);
+    let output_directory = output_directory
+        .ok_or_else(|| "Could not determine where to save the combined PDF.".to_string())?;
+    let output = write_pdf_without_overwriting(&output_directory, "combined", &pdf_bytes)?;
+
+    Ok(CombinedPdfResult {
+        output_path: output.to_string_lossy().into_owned(),
+        included_input_paths,
+        failed_inputs,
+    })
+}
+
+fn open_image_for_pdf(input: &Path) -> Result<DynamicImage, String> {
     if !input.is_file() {
         return Err(format!(
             "Input image '{}' does not exist or is not a file.",
@@ -100,12 +204,14 @@ fn create_single_image_pdf(input_path: &str) -> Result<String, String> {
         ));
     }
 
-    let img = image::open(&input)
-        .map_err(|e| format!("Could not decode image '{}': {}", input.display(), e))?;
+    image::open(input).map_err(|e| format!("Could not decode image '{}': {}", input.display(), e))
+}
 
-    let image_width = img.width() as f32;
-    let image_height = img.height() as f32;
-
+fn create_pdf_page(
+    doc: &mut PdfDocument,
+    img: DynamicImage,
+    input: &Path,
+) -> Result<PdfPage, String> {
     let mut png_data = Cursor::new(Vec::new());
 
     img.write_to(&mut png_data, image::ImageFormat::Png)
@@ -117,6 +223,8 @@ fn create_single_image_pdf(input_path: &str) -> Result<String, String> {
             )
         })?;
 
+    let image_width = img.width() as f32;
+    let image_height = img.height() as f32;
     let mut warnings = Vec::new();
 
     let raw_image =
@@ -127,8 +235,6 @@ fn create_single_image_pdf(input_path: &str) -> Result<String, String> {
                 e
             )
         })?;
-
-    let mut doc = PdfDocument::new("Unifyle Image PDF");
 
     let image_id = doc.add_image(&raw_image);
 
@@ -162,20 +268,7 @@ fn create_single_image_pdf(input_path: &str) -> Result<String, String> {
         },
     }];
 
-    let page = PdfPage::new(Mm(210.0), Mm(297.0), page_contents);
-
-    let pdf_bytes = doc
-        .with_pages(vec![page])
-        .save(&PdfSaveOptions::default(), &mut warnings);
-
-    let parent = input.parent().unwrap_or(Path::new(""));
-    let stem = input
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("converted");
-    let output = write_pdf_without_overwriting(parent, stem, &pdf_bytes)?;
-
-    Ok(output.to_string_lossy().into_owned())
+    Ok(PdfPage::new(Mm(210.0), Mm(297.0), page_contents))
 }
 
 fn write_pdf_without_overwriting(
@@ -286,7 +379,16 @@ mod tests {
         assert_eq!(pages.len(), 1);
 
         let page_id = pages.values().next().unwrap();
-        let page = document.get_dictionary(*page_id).unwrap();
+        assert_page_geometry(&document, *page_id, image_width, image_height);
+    }
+
+    fn assert_page_geometry(
+        document: &Document,
+        page_id: lopdf::ObjectId,
+        image_width: u32,
+        image_height: u32,
+    ) {
+        let page = document.get_dictionary(page_id).unwrap();
         let media_box = page.get(b"MediaBox").unwrap().as_array().unwrap();
         let media_box: Vec<f32> = media_box
             .iter()
@@ -298,7 +400,7 @@ mod tests {
         assert!((media_box[2] - page_width).abs() < 0.01);
         assert!((media_box[3] - page_height).abs() < 0.01);
 
-        let content = document.get_and_decode_page_content(*page_id).unwrap();
+        let content = document.get_and_decode_page_content(page_id).unwrap();
         let matrix = content
             .operations
             .iter()
@@ -371,6 +473,99 @@ mod tests {
     }
 
     #[test]
+    fn combines_mixed_images_in_queue_order_with_one_a4_page_each() {
+        let directory = TestDirectory::new();
+        let inputs = [
+            ("first.png", ImageFormat::Png, 400, 800),
+            ("second.jpg", ImageFormat::Jpeg, 1200, 600),
+            ("third.webp", ImageFormat::WebP, 900, 900),
+        ]
+        .map(|(filename, format, width, height)| {
+            let path = directory.path().join(filename);
+            write_rgb_image(&path, format, width, height);
+            path.to_string_lossy().into_owned()
+        });
+
+        let existing_pdf = directory.path().join("combined.pdf");
+        std::fs::write(&existing_pdf, b"preserve this combined PDF").unwrap();
+
+        let result = create_combined_pdf(inputs.to_vec()).unwrap();
+
+        assert_eq!(
+            Path::new(&result.output_path).file_name().unwrap(),
+            "combined_1.pdf"
+        );
+        assert_eq!(result.included_input_paths, inputs);
+        assert!(result.failed_inputs.is_empty());
+        assert_eq!(
+            std::fs::read(existing_pdf).unwrap(),
+            b"preserve this combined PDF"
+        );
+
+        let document = Document::load(&result.output_path).unwrap();
+        let pages = document.get_pages();
+        assert_eq!(pages.len(), 3);
+
+        for (page_id, (width, height)) in pages.values().zip([(400, 800), (1200, 600), (900, 900)])
+        {
+            assert_page_geometry(&document, *page_id, width, height);
+        }
+    }
+
+    #[test]
+    fn skips_failed_images_and_keeps_valid_pages_in_order() {
+        let directory = TestDirectory::new();
+        let first = directory.path().join("first.png");
+        let broken = directory.path().join("broken.png");
+        let last = directory.path().join("last.webp");
+        write_rgb_image(&first, ImageFormat::Png, 400, 800);
+        std::fs::write(&broken, b"not an image").unwrap();
+        write_rgb_image(&last, ImageFormat::WebP, 1000, 500);
+        let inputs = [
+            first.to_string_lossy().into_owned(),
+            broken.to_string_lossy().into_owned(),
+            last.to_string_lossy().into_owned(),
+        ];
+
+        let result = create_combined_pdf(inputs.to_vec()).unwrap();
+
+        assert_eq!(
+            result.included_input_paths,
+            vec![inputs[0].clone(), inputs[2].clone()]
+        );
+        assert_eq!(result.failed_inputs.len(), 1);
+        assert_eq!(result.failed_inputs[0].input_path, inputs[1]);
+        assert!(
+            result.failed_inputs[0]
+                .error
+                .contains("Could not decode image")
+        );
+
+        let document = Document::load(&result.output_path).unwrap();
+        let pages = document.get_pages();
+        assert_eq!(pages.len(), 2);
+        for (page_id, (width, height)) in pages.values().zip([(400, 800), (1000, 500)]) {
+            assert_page_geometry(&document, *page_id, width, height);
+        }
+    }
+
+    #[test]
+    fn rejects_empty_or_all_invalid_combined_pdf_inputs() {
+        let empty_error = create_combined_pdf(Vec::new()).unwrap_err();
+        assert!(empty_error.contains("at least one image"));
+
+        let directory = TestDirectory::new();
+        let invalid = directory.path().join("invalid.png");
+        std::fs::write(&invalid, b"not an image").unwrap();
+
+        let error = create_combined_pdf(vec![invalid.to_string_lossy().into_owned()]).unwrap_err();
+
+        assert!(error.contains("none of the selected images"));
+        assert!(error.contains("invalid.png"));
+        assert!(!directory.path().join("combined.pdf").exists());
+    }
+
+    #[test]
     fn fits_very_large_images_inside_the_page() {
         let directory = TestDirectory::new();
         let input = directory.path().join("large.png");
@@ -432,7 +627,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             convert_image,
-            convert_image_to_pdf
+            convert_image_to_pdf,
+            convert_images_to_pdf
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

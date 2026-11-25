@@ -17,6 +17,7 @@ import {
 import { renderFiles } from "./components/fileQueue";
 import { setupUploadArea } from "./components/uploadArea";
 import { escapeHTML } from "./utils/formatters";
+import type { SelectedFile } from "./types/file";
 const app = document.querySelector<HTMLDivElement>("#app");
 
 if (!app) {
@@ -144,7 +145,8 @@ app.innerHTML = `
                 <option value="png" selected>PNG</option>
                 <option value="jpg">JPG</option>
                 <option value="webp">WEBP</option>
-                <option value="pdf">PDF</option>
+                <option value="pdf">PDF (one per image)</option>
+                <option value="pdf-combined">PDF (combine images)</option>
                 <option value="docx" disabled>DOCX (Coming Soon)</option>
                 <option value="txt" disabled>TXT (Coming Soon)</option>
               </select>
@@ -217,6 +219,7 @@ const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
 const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
+const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
 const queueElements = {
   fileList,
   fileCount,
@@ -430,81 +433,179 @@ clearQueueButton.addEventListener("click", async () => {
   updateQueue();
 });
 
+interface CombinedPdfResult {
+  outputPath: string;
+  includedInputPaths: string[];
+  failedInputs: Array<{ inputPath: string; error: string }>;
+}
+
+async function convertToCombinedPdf(
+  files: Array<SelectedFile & { path: string }>
+): Promise<void> {
+  for (const file of files) {
+    updateFileStatus(file.id, "converting");
+  }
+  updateQueue();
+
+  let result: CombinedPdfResult;
+  try {
+    result = await invoke<CombinedPdfResult>("convert_images_to_pdf", {
+      inputPaths: files.map((file) => file.path)
+    });
+  } catch (error) {
+    for (const file of files) {
+      updateFileStatus(file.id, "failed", null, String(error));
+    }
+    console.error("Failed to create combined PDF:", error);
+    alert(`Could not create combined PDF: ${String(error)}`);
+    updateQueue();
+    return;
+  }
+
+  if (result.includedInputPaths.length === 0) {
+    const message = "No images were added to the combined PDF.";
+    for (const file of files) {
+      updateFileStatus(file.id, "failed", null, message);
+    }
+    alert(message);
+    updateQueue();
+    return;
+  }
+
+  const includedPaths = new Set(result.includedInputPaths);
+  const failureByPath = new Map(
+    result.failedInputs.map((failure) => [failure.inputPath, failure.error])
+  );
+  const failedInputs = [...result.failedInputs];
+
+  for (const file of files) {
+    const error = failureByPath.get(file.path);
+
+    if (error) {
+      updateFileStatus(file.id, "failed", null, error);
+    } else if (includedPaths.has(file.path)) {
+      updateFileStatus(file.id, "completed", result.outputPath);
+    } else {
+      const message = "This image was not included in the combined PDF.";
+      failedInputs.push({ inputPath: file.path, error: message });
+      updateFileStatus(file.id, "failed", null, message);
+    }
+  }
+
+  const pageCount = result.includedInputPaths.length;
+  let historyWarning = "";
+  try {
+    addToHistory({
+      fileName: `Combined PDF (${pageCount} ${pageCount === 1 ? "image" : "images"})`,
+      outputFormat: "pdf",
+      outputPath: result.outputPath
+    });
+  } catch (error) {
+    historyWarning = `\n\nThe PDF was saved, but could not be added to History: ${String(error)}`;
+    console.error("Could not save combined PDF to History:", error);
+  }
+
+  const skippedSummary =
+    failedInputs.length > 0
+      ? `\n\nSkipped ${failedInputs.length} image(s):\n${failedInputs
+          .map((failure) => `${failure.inputPath}: ${failure.error}`)
+          .join("\n")}`
+      : "";
+
+  alert(
+    `Combined PDF created!\n\nPages: ${pageCount}\n\nSaved to:\n${result.outputPath}${skippedSummary}${historyWarning}`
+  );
+
+  updateQueue();
+}
+
 // Handle image conversion
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
-  const outputFormat = document.querySelector<HTMLSelectElement>("#output-format")!.value;
+  const selectedOutputFormat = outputFormatSelect.value;
+  const isCombinedPdf = selectedOutputFormat === "pdf-combined";
+  const outputFormat = isCombinedPdf ? "pdf" : selectedOutputFormat;
 
   if (!["png", "jpg", "webp", "pdf"].includes(outputFormat)) {
-  alert("Please select a supported output format.");
-  return;
-}
-
-  const filesWithPaths = selectedFiles.filter(
-  (file) => file.path && file.status !== "completed"
-);
-
-  if (filesWithPaths.length === 0) {
-    alert("Please add files using Browse Files or drag and drop.");
+    alert("Please select a supported output format.");
     return;
   }
-  // Check for files that already have the selected format
-const normalizedOutputFormat =
-  outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-const sameFormatFiles = outputFormat === "pdf"
-  ? []
-  : filesWithPaths.filter((file) => {
-  const fileExtension = file.name.split(".").pop()?.toLowerCase();
+  const filesWithPaths = selectedFiles.filter(
+    (file): file is SelectedFile & { path: string } =>
+      typeof file.path === "string" &&
+      file.path.length > 0 &&
+      (isCombinedPdf || file.status !== "completed")
+  );
 
-  const normalizedFileExtension =
-    fileExtension === "jpeg" ? "jpg" : fileExtension;
+  if (filesWithPaths.length === 0) {
+    alert(
+      isCombinedPdf
+        ? "Select at least one image with a file path to combine into a PDF."
+        : "Please add files using Browse Files or drag and drop."
+    );
+    return;
+  }
 
-  return normalizedFileExtension === normalizedOutputFormat;
-});
+  const normalizedOutputFormat =
+    outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
-// Ask for confirmation once if same-format files exist
-if (sameFormatFiles.length > 0) {
-  const fileCount = sameFormatFiles.length;
+  const sameFormatFiles =
+    outputFormat === "pdf"
+      ? []
+      : filesWithPaths.filter((file) => {
+          const fileExtension = file.name.split(".").pop()?.toLowerCase();
+          const normalizedFileExtension =
+            fileExtension === "jpeg" ? "jpg" : fileExtension;
 
-  const message =
-    `${fileCount} ${fileCount === 1 ? "file is" : "files are"} already in ${outputFormat.toUpperCase()} format.\n\n` +
-    `Converting ${fileCount === 1 ? "this file" : "these files"} may not provide any benefit.\n\n` +
-    `If you continue, separate copies will be created with "_converted" in their filenames.\n\n` +
-    "Do you want to continue?";
+          return normalizedFileExtension === normalizedOutputFormat;
+        });
 
-  const confirmed = await ask(message, {
-  title: "Same-format conversion",
-  kind: "warning",
-  okLabel: "Convert anyway",
-  cancelLabel: "Cancel"
-});
+  if (sameFormatFiles.length > 0) {
+    const sameFormatCount = sameFormatFiles.length;
 
-if (!confirmed) {
-  return;
-}
-}
+    const message =
+      `${sameFormatCount} ${sameFormatCount === 1 ? "file is" : "files are"} already in ${outputFormat.toUpperCase()} format.\n\n` +
+      `Converting ${sameFormatCount === 1 ? "this file" : "these files"} may not provide any benefit.\n\n` +
+      `If you continue, separate copies will be created with "_converted" in their filenames.\n\n` +
+      "Do you want to continue?";
+
+    const confirmed = await ask(message, {
+      title: "Same-format conversion",
+      kind: "warning",
+      okLabel: "Convert anyway",
+      cancelLabel: "Cancel"
+    });
+
+    if (!confirmed) return;
+  }
+
+  if (isCombinedPdf) {
+    await convertToCombinedPdf(filesWithPaths);
+    return;
+  }
+
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }
   updateQueue();
 
   let successful = 0;
-let failed = 0;
-const savedPaths: string[] = [];
-const errorMessages: string[] = [];
+  let failed = 0;
+  const savedPaths: string[] = [];
+  const errorMessages: string[] = [];
 
   for (const file of filesWithPaths) {
     try {
       const outputPath =
-  outputFormat.toLowerCase() === "pdf"
-    ? await invoke<string>("convert_image_to_pdf", {
-        inputPath: file.path
-      })
-    : await invoke<string>("convert_image", {
-        inputPath: file.path,
-        outputFormat
-      });
+        outputFormat === "pdf"
+          ? await invoke<string>("convert_image_to_pdf", {
+              inputPath: file.path
+            })
+          : await invoke<string>("convert_image", {
+              inputPath: file.path,
+              outputFormat
+            });
 
       updateFileStatus(file.id, "completed", outputPath);
       addToHistory({
@@ -515,14 +616,12 @@ const errorMessages: string[] = [];
       savedPaths.push(outputPath);
       successful++;
     } catch (error) {
-  updateFileStatus(file.id, "failed", null, String(error));
-  failed++;
+      updateFileStatus(file.id, "failed", null, String(error));
+      failed++;
 
-  errorMessages.push(`${file.name}: ${String(error)}`);
-
-  console.error(`Failed to convert ${file.name}:`, error);
-}
-
+      errorMessages.push(`${file.name}: ${String(error)}`);
+      console.error(`Failed to convert ${file.name}:`, error);
+    }
     updateQueue();
   }
 
@@ -530,11 +629,11 @@ const errorMessages: string[] = [];
     savedPaths.length > 0 ? `\n\nSaved to:\n${savedPaths.join("\n")}` : "";
 
   const errorsSummary =
-  errorMessages.length > 0
-    ? `\n\nErrors:\n${errorMessages.join("\n")}`
-    : "";
+    errorMessages.length > 0
+      ? `\n\nErrors:\n${errorMessages.join("\n")}`
+      : "";
 
-alert(
-  `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
-);
+  alert(
+    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
+  );
 });

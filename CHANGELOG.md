@@ -1,5 +1,14 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 5) - Nov 25, 2026
+
+**Version:** v0.1.3
+**Branch:** `feature/pdf-conversion`
+
+- **Combined PDF Conversion:** Added an explicit combined mode while retaining one-PDF-per-image as the default. Combined PDFs contain one A4 page per valid image in queue order, use `combined.pdf` in the first successful image's folder, and receive a numbered name if that file already exists.
+- **Partial Failure Handling:** Invalid images are reported and skipped without preventing valid images from being written to the combined PDF. Empty selections and all-invalid selections return clear errors.
+- **Testing:** Added coverage for mixed PNG/JPG/WEBP inputs, page ordering and geometry, output naming, partial failures, and empty or all-invalid input lists.
+
 ## Unifyle Dev Update (Part 4) - Nov 25, 2026
 
 **Version:** v0.1.3
