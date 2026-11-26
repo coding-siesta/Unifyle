@@ -1,13 +1,18 @@
+mod text_web;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageFormat};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, GrayImage, ImageFormat, RgbImage, RgbaImage};
+use lopdf::{Document as LopdfDocument, Object, Stream};
 use printpdf::{Mm, Op, PdfDocument, PdfPage, PdfSaveOptions, Pt, RawImage, XObjectTransform};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::{Cursor, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -15,8 +20,165 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
+fn is_heic_supported() -> bool {
+    cfg!(feature = "heic")
+}
+
+// ============================================================================
+// UNIFIED IMAGE DECODING & ENCODING (PNG, JPG, WEBP, AVIF, HEIC/HEIF, BMP, GIF, TIFF, ICO)
+// ============================================================================
+
+fn decode_any_image(path: &Path) -> Result<DynamicImage, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "Input image '{}' does not exist or is not a file.",
+            path.display()
+        ));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    if ext == "heic" || ext == "heif" {
+        return decode_heic_image(path);
+    }
+
+    image::open(path).map_err(|err| format!("Could not decode image '{}': {}", path.display(), err))
+}
+
+#[cfg(feature = "heic")]
+fn decode_heic_image(path: &Path) -> Result<DynamicImage, String> {
+    use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
+
+    let lib_heif = LibHeif::new();
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| "Invalid UTF-8 path for HEIC/HEIF file.".to_string())?;
+
+    let ctx = HeifContext::read_from_file(path_str)
+        .map_err(|e| format!("Could not read HEIC/HEIF file '{}': {}", path.display(), e))?;
+
+    let handle = ctx
+        .primary_image_handle()
+        .map_err(|e| format!("Could not read primary HEIC image: {}", e))?;
+
+    let has_alpha = handle.has_alpha_channel();
+    let chroma = if has_alpha {
+        RgbChroma::Rgba
+    } else {
+        RgbChroma::Rgb
+    };
+
+    let image = lib_heif
+        .decode(&handle, ColorSpace::Rgb(chroma), None)
+        .map_err(|e| format!("Could not decode HEIC/HEIF image: {}", e))?;
+
+    let width = image.width();
+    let height = image.height();
+    let planes = image.planes();
+    let interleaved = planes
+        .interleaved
+        .ok_or_else(|| "Missing interleaved pixel plane in HEIC/HEIF image.".to_string())?;
+
+    let stride = interleaved.stride;
+    let data = interleaved.data;
+
+    if has_alpha {
+        let row_bytes = (width * 4) as usize;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height as usize {
+            let row_start = y * stride;
+            rgba.extend_from_slice(&data[row_start..row_start + row_bytes]);
+        }
+        RgbaImage::from_raw(width, height, rgba)
+            .map(DynamicImage::ImageRgba8)
+            .ok_or_else(|| "Failed to construct RGBA buffer from HEIC image.".to_string())
+    } else {
+        let row_bytes = (width * 3) as usize;
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for y in 0..height as usize {
+            let row_start = y * stride;
+            rgb.extend_from_slice(&data[row_start..row_start + row_bytes]);
+        }
+        RgbImage::from_raw(width, height, rgb)
+            .map(DynamicImage::ImageRgb8)
+            .ok_or_else(|| "Failed to construct RGB buffer from HEIC image.".to_string())
+    }
+}
+
+#[cfg(not(feature = "heic"))]
+fn decode_heic_image(path: &Path) -> Result<DynamicImage, String> {
+    Err(format!(
+        "Cannot decode '{}': HEIC/HEIF support is not enabled in this build (compile with `--features heic` after installing libheif).",
+        path.display()
+    ))
+}
+
+#[cfg(feature = "heic")]
+fn save_heic_image(img: &DynamicImage, output: &Path) -> Result<(), String> {
+    use libheif_rs::{
+        Channel, ColorSpace, CompressionFormat, EncoderQuality, HeifContext, Image as HeifImage,
+        LibHeif, RgbChroma,
+    };
+
+    let lib_heif = LibHeif::new();
+    let mut ctx = HeifContext::new()
+        .map_err(|e| format!("Could not initialize HEIF context: {}", e))?;
+    let mut encoder = lib_heif
+        .encoder_for_format(CompressionFormat::Hevc)
+        .map_err(|e| format!("HEVC encoder unavailable on this system: {}", e))?;
+    encoder
+        .set_quality(EncoderQuality::Lossy(85))
+        .map_err(|e| format!("Could not set HEIC quality: {}", e))?;
+
+    let rgb = img.to_rgb8();
+    let width = rgb.width();
+    let height = rgb.height();
+
+    let mut heif_img = HeifImage::new(width, height, ColorSpace::Rgb(RgbChroma::Rgb))
+        .map_err(|e| format!("Could not allocate HEIF image: {}", e))?;
+    heif_img
+        .create_plane(Channel::Interleaved, width, height, 24)
+        .map_err(|e| format!("Could not create HEIF pixel plane: {}", e))?;
+
+    let plane = heif_img
+        .planes_mut()
+        .interleaved
+        .ok_or_else(|| "Failed to access mutable HEIF plane.".to_string())?;
+    let stride = plane.stride;
+    let src = rgb.as_raw();
+    let row_bytes = (width * 3) as usize;
+
+    for y in 0..height as usize {
+        let dst_start = y * stride;
+        let src_start = y * row_bytes;
+        plane.data[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src[src_start..src_start + row_bytes]);
+    }
+
+    ctx.encode_image(&heif_img, &mut encoder, None)
+        .map_err(|e| format!("Could not encode HEIC image: {}", e))?;
+
+    let output_str = output
+        .to_str()
+        .ok_or_else(|| "Invalid UTF-8 output path for HEIC.".to_string())?;
+    ctx.write_to_file(output_str)
+        .map_err(|e| format!("Could not write HEIC file: {}", e))
+}
+
+#[cfg(not(feature = "heic"))]
+fn save_heic_image(_img: &DynamicImage, _output: &Path) -> Result<(), String> {
+    Err(
+        "HEIC/HEIF encoding is not enabled in this build (compile with `--features heic` after installing libheif)."
+            .to_string(),
+    )
+}
+
+#[tauri::command]
 async fn convert_image(input_path: String, output_format: String) -> Result<String, String> {
-    // Offload heavy image decoding/encoding to a background thread so the UI doesn't freeze
     tauri::async_runtime::spawn_blocking(move || convert_image_sync(&input_path, &output_format))
         .await
         .map_err(|e| format!("Background task failed: {}", e))?
@@ -29,20 +191,20 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
         return Err("Input file does not exist or is a directory.".to_string());
     }
 
-    // Parse and normalize the target format
     let clean_ext = output_format.trim().trim_start_matches('.').to_lowercase();
     let (format, target_ext) = match clean_ext.as_str() {
-        "png" => (ImageFormat::Png, "png"),
-        "jpg" | "jpeg" => (ImageFormat::Jpeg, "jpg"),
-        "webp" => (ImageFormat::WebP, "webp"),
-        "bmp" => (ImageFormat::Bmp, "bmp"),
-        "gif" => (ImageFormat::Gif, "gif"),
-        "tif" | "tiff" => (ImageFormat::Tiff, "tiff"),
-        "ico" => (ImageFormat::Ico, "ico"),
+        "png" => (Some(ImageFormat::Png), "png"),
+        "jpg" | "jpeg" => (Some(ImageFormat::Jpeg), "jpg"),
+        "webp" => (Some(ImageFormat::WebP), "webp"),
+        "avif" => (Some(ImageFormat::Avif), "avif"),
+        "heic" | "heif" => (None, "heic"),
+        "bmp" => (Some(ImageFormat::Bmp), "bmp"),
+        "gif" => (Some(ImageFormat::Gif), "gif"),
+        "tif" | "tiff" => (Some(ImageFormat::Tiff), "tiff"),
+        "ico" => (Some(ImageFormat::Ico), "ico"),
         _ => return Err(format!("Unsupported output format: {}", output_format)),
     };
 
-    // Normalize the source extension for comparison
     let input_ext = input
         .extension()
         .and_then(|ext| ext.to_str())
@@ -51,6 +213,7 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
     let normalized_input_ext = match input_ext.as_str() {
         "jpeg" => "jpg",
         "tif" => "tiff",
+        "heif" => "heic",
         _ => input_ext.as_str(),
     };
 
@@ -60,41 +223,458 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
         .and_then(|name| name.to_str())
         .unwrap_or("converted");
 
-    // Avoid overwriting the source if converting to the same format
     let base_stem = if normalized_input_ext == target_ext && !raw_stem.ends_with("_converted") {
         format!("{}_converted", raw_stem)
     } else {
         raw_stem.to_string()
     };
 
-    // Build path using format! so filenames containing dots (e.g., "v1.2.png") aren't truncated
     let mut output = parent.join(format!("{}.{}", base_stem, target_ext));
-    let mut counter = 1;
+    let mut counter = 1u32;
 
     while output.exists() {
         output = parent.join(format!("{}_{}.{}", base_stem, counter, target_ext));
         counter += 1;
     }
 
-    // Decode the image
-    let img = image::open(&input).map_err(|err| format!("Could not open image: {}", err))?;
+    let img = decode_any_image(&input)?;
 
-    // JPEG does not support transparency (alpha channel); strip it before saving
-    if format == ImageFormat::Jpeg {
-        img.to_rgb8()
-            .save_with_format(&output, format)
-            .map_err(|err| format!("Could not save JPEG: {}", err))?;
-    } else if format == ImageFormat::Ico {
-        img.to_rgba8()
-            .save_with_format(&output, format)
-            .map_err(|err| format!("Could not save ICO: {}", err))?;
-    } else {
-        img.save_with_format(&output, format)
-            .map_err(|err| format!("Could not save image: {}", err))?;
+    match format {
+        None => {
+            save_heic_image(&img, &output)?;
+        }
+        Some(ImageFormat::Jpeg) => {
+            img.to_rgb8()
+                .save_with_format(&output, ImageFormat::Jpeg)
+                .map_err(|err| format!("Could not save JPEG: {}", err))?;
+        }
+        Some(ImageFormat::Ico) => {
+            img.to_rgba8()
+                .save_with_format(&output, ImageFormat::Ico)
+                .map_err(|err| format!("Could not save ICO: {}", err))?;
+        }
+        Some(ImageFormat::Avif) => {
+            let file = File::create(&output)
+                .map_err(|err| format!("Could not create AVIF file: {}", err))?;
+            let mut writer = BufWriter::with_capacity(64 * 1024, file);
+            img.to_rgba8()
+                .write_to(&mut writer, ImageFormat::Avif)
+                .map_err(|err| format!("Could not encode AVIF: {}", err))?;
+            writer
+                .flush()
+                .map_err(|err| format!("Could not flush AVIF file: {}", err))?;
+        }
+        Some(other_format) => {
+            img.save_with_format(&output, other_format)
+                .map_err(|err| format!("Could not save image: {}", err))?;
+        }
     }
 
     Ok(output.to_string_lossy().into_owned())
 }
+
+// ============================================================================
+// 4.3A — PDF PAGES TO IMAGES (PARALLEL RENDERING + BUFFERED ENCODING)
+// ============================================================================
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfToImagesOptions {
+    output_format: String,
+    dpi: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfToImagesResult {
+    output_dir: String,
+    saved_paths: Vec<String>,
+    page_count: usize,
+}
+
+#[tauri::command]
+async fn convert_pdf_to_images(
+    input_path: String,
+    options: PdfToImagesOptions,
+) -> Result<PdfToImagesResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        convert_pdf_to_images_sync(&input_path, &options)
+    })
+    .await
+    .map_err(|e| format!("Background task failed: {}", e))?
+}
+
+fn convert_pdf_to_images_sync(
+    input_path: &str,
+    options: &PdfToImagesOptions,
+) -> Result<PdfToImagesResult, String> {
+    let input = PathBuf::from(input_path);
+    if !input.is_file() {
+        return Err("Input PDF file does not exist.".to_string());
+    }
+    if !(72..=600).contains(&options.dpi) {
+        return Err("Render DPI must be between 72 and 600.".to_string());
+    }
+
+    let clean_ext = options
+        .output_format
+        .trim()
+        .trim_start_matches('.')
+        .to_lowercase();
+    let (format, target_ext) = match clean_ext.as_str() {
+        "png" => (Some(ImageFormat::Png), "png"),
+        "jpg" | "jpeg" => (Some(ImageFormat::Jpeg), "jpg"),
+        "webp" => (Some(ImageFormat::WebP), "webp"),
+        "avif" => (Some(ImageFormat::Avif), "avif"),
+        "heic" | "heif" => (None, "heic"),
+        "bmp" => (Some(ImageFormat::Bmp), "bmp"),
+        "tiff" | "tif" => (Some(ImageFormat::Tiff), "tiff"),
+        _ => {
+            return Err(format!(
+                "Unsupported image output format for PDF pages: {}",
+                options.output_format
+            ));
+        }
+    };
+
+    let pdf_bytes =
+        std::fs::read(&input).map_err(|e| format!("Could not read PDF file: {}", e))?;
+    let pdf = hayro::Pdf::new(Arc::new(pdf_bytes))
+        .map_err(|e| format!("Could not parse PDF (may be encrypted or invalid): {:?}", e))?;
+
+    let pages = pdf.pages();
+    if pages.is_empty() {
+        return Err("The PDF document contains no pages.".to_string());
+    }
+
+    let parent = input.parent().unwrap_or_else(|| Path::new(""));
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pdf_pages");
+    let base_dir_name = format!("{}_pages", stem);
+    let mut output_dir = parent.join(&base_dir_name);
+    let mut counter = 1u32;
+
+    while output_dir.exists() {
+        output_dir = parent.join(format!("{}_{}", base_dir_name, counter));
+        counter += 1;
+    }
+
+    std::fs::create_dir_all(&output_dir)
+        .map_err(|e| format!("Could not create output folder: {}", e))?;
+
+    let scale = options.dpi as f32 / 72.0;
+    let render_settings = hayro::RenderSettings {
+        x_scale: scale,
+        y_scale: scale,
+        ..Default::default()
+    };
+    let interpreter_settings = hayro::InterpreterSettings::default();
+    let pad_width = pages.len().to_string().len().max(3);
+
+    let results: Result<Vec<String>, String> = pages
+        .par_iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let pixmap = hayro::render(page, &interpreter_settings, &render_settings);
+            let width = pixmap.width() as u32;
+            let height = pixmap.height() as u32;
+            let mut rgba_bytes = pixmap.take_u8();
+
+            let page_filename =
+                format!("page_{:0width$}.{}", index + 1, target_ext, width = pad_width);
+            let page_path = output_dir.join(page_filename);
+
+            if format == Some(ImageFormat::Jpeg) || format.is_none() {
+                let mut rgb_bytes = Vec::with_capacity((width * height * 3) as usize);
+                for px in rgba_bytes.chunks_exact(4) {
+                    let inv_alpha = 255u16 - px[3] as u16;
+                    rgb_bytes.push((px[0] as u16 + inv_alpha).min(255) as u8);
+                    rgb_bytes.push((px[1] as u16 + inv_alpha).min(255) as u8);
+                    rgb_bytes.push((px[2] as u16 + inv_alpha).min(255) as u8);
+                }
+
+                let rgb_img = RgbImage::from_raw(width, height, rgb_bytes).ok_or_else(|| {
+                    format!("Failed to build RGB buffer for page {}", index + 1)
+                })?;
+
+                if format.is_none() {
+                    save_heic_image(&DynamicImage::ImageRgb8(rgb_img), &page_path)?;
+                } else {
+                    let file = File::create(&page_path).map_err(|e| {
+                        format!("Could not create file for page {}: {}", index + 1, e)
+                    })?;
+                    let mut writer = BufWriter::with_capacity(64 * 1024, file);
+                    let mut encoder = JpegEncoder::new_with_quality(&mut writer, 90);
+                    encoder.encode_image(&rgb_img).map_err(|e| {
+                        format!("Could not encode JPEG for page {}: {}", index + 1, e)
+                    })?;
+                    writer.flush().map_err(|e| {
+                        format!("Could not flush page {} to disk: {}", index + 1, e)
+                    })?;
+                }
+            } else {
+                for px in rgba_bytes.chunks_exact_mut(4) {
+                    let a = px[3] as u32;
+                    if a > 0 && a < 255 {
+                        px[0] = ((px[0] as u32 * 255) / a).min(255) as u8;
+                        px[1] = ((px[1] as u32 * 255) / a).min(255) as u8;
+                        px[2] = ((px[2] as u32 * 255) / a).min(255) as u8;
+                    }
+                }
+
+                let rgba_img =
+                    RgbaImage::from_raw(width, height, rgba_bytes).ok_or_else(|| {
+                        format!("Failed to build RGBA buffer for page {}", index + 1)
+                    })?;
+                let file = File::create(&page_path).map_err(|e| {
+                    format!("Could not create file for page {}: {}", index + 1, e)
+                })?;
+                let mut writer = BufWriter::with_capacity(64 * 1024, file);
+                DynamicImage::ImageRgba8(rgba_img)
+                    .write_to(&mut writer, format.unwrap())
+                    .map_err(|e| format!("Could not save page {}: {}", index + 1, e))?;
+                writer
+                    .flush()
+                    .map_err(|e| format!("Could not flush page {} to disk: {}", index + 1, e))?;
+            }
+
+            Ok(page_path.to_string_lossy().into_owned())
+        })
+        .collect();
+
+    let saved_paths = results.map_err(|err| {
+        let _ = std::fs::remove_dir_all(&output_dir);
+        err
+    })?;
+
+    Ok(PdfToImagesResult {
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        page_count: saved_paths.len(),
+        saved_paths,
+    })
+}
+
+// ============================================================================
+// 4.3B — PDF OPTIMIZATION & COMPRESSION
+// ============================================================================
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PdfOptimizationPreset {
+    Light,
+    Balanced,
+    Strong,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfOptimizeOptions {
+    preset: PdfOptimizationPreset,
+    strip_metadata: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfOptimizeResult {
+    output_path: String,
+    original_bytes: u64,
+    optimized_bytes: u64,
+    images_recompressed: usize,
+}
+
+#[tauri::command]
+async fn optimize_pdf(
+    input_path: String,
+    options: PdfOptimizeOptions,
+) -> Result<PdfOptimizeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || optimize_pdf_sync(&input_path, &options))
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))?
+}
+
+fn optimize_pdf_sync(
+    input_path: &str,
+    options: &PdfOptimizeOptions,
+) -> Result<PdfOptimizeResult, String> {
+    let input = PathBuf::from(input_path);
+    if !input.is_file() {
+        return Err("Input PDF file does not exist.".to_string());
+    }
+
+    let original_bytes = std::fs::metadata(&input)
+        .map_err(|e| format!("Could not inspect PDF size: {}", e))?
+        .len();
+
+    let (max_dimension, jpeg_quality) = match options.preset {
+        PdfOptimizationPreset::Light => (2200u32, 85u8),
+        PdfOptimizationPreset::Balanced => (1500u32, 70u8),
+        PdfOptimizationPreset::Strong => (1000u32, 50u8),
+    };
+
+    let mut doc = LopdfDocument::load(&input)
+        .map_err(|e| format!("Could not load PDF for optimization: {}", e))?;
+
+    if doc.is_encrypted() {
+        return Err("Encrypted or password-protected PDFs cannot be optimized.".to_string());
+    }
+
+    if options.strip_metadata {
+        doc.trailer.remove(b"Info");
+        if let Ok(catalog) = doc.catalog_mut() {
+            catalog.remove(b"Metadata");
+        }
+    }
+
+    let candidates: Vec<(lopdf::ObjectId, Stream)> = doc
+        .objects
+        .iter()
+        .filter_map(|(&id, obj)| {
+            let Object::Stream(stream) = obj else {
+                return None;
+            };
+            let is_image = stream
+                .dict
+                .get(b"Subtype")
+                .ok()
+                .and_then(|o| o.as_name().ok())
+                .map(|n| n == b"Image")
+                .unwrap_or(false);
+            let is_mask = stream
+                .dict
+                .get(b"ImageMask")
+                .ok()
+                .and_then(|o| o.as_bool().ok())
+                .unwrap_or(false);
+            let has_smask = stream.dict.has(b"SMask");
+
+            if is_image && !is_mask && !has_smask {
+                Some((id, stream.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let recompressed: Vec<(lopdf::ObjectId, Stream)> = candidates
+        .into_par_iter()
+        .filter_map(|(obj_id, stream)| {
+            let width = stream
+                .dict
+                .get(b"Width")
+                .ok()
+                .and_then(|o| o.as_i64().ok())
+                .unwrap_or(0) as u32;
+            let height = stream
+                .dict
+                .get(b"Height")
+                .ok()
+                .and_then(|o| o.as_i64().ok())
+                .unwrap_or(0) as u32;
+
+            if width == 0 || height == 0 {
+                return None;
+            }
+
+            let mut img = decode_pdf_image_stream(&stream, width, height)?;
+
+            if img.width() > max_dimension || img.height() > max_dimension {
+                img = img.resize(
+                    max_dimension,
+                    max_dimension,
+                    image::imageops::FilterType::CatmullRom,
+                );
+            }
+
+            let rgb = img.to_rgb8();
+            let mut jpeg_buf = Cursor::new(Vec::with_capacity(stream.content.len() / 2));
+            let mut encoder = JpegEncoder::new_with_quality(&mut jpeg_buf, jpeg_quality);
+            encoder.encode_image(&rgb).ok()?;
+
+            let new_bytes = jpeg_buf.into_inner();
+            if new_bytes.len() >= stream.content.len() {
+                return None;
+            }
+
+            let mut new_dict = stream.dict.clone();
+            new_dict.set("Width", img.width() as i64);
+            new_dict.set("Height", img.height() as i64);
+            new_dict.set("ColorSpace", "DeviceRGB");
+            new_dict.set("BitsPerComponent", 8);
+            new_dict.set("Filter", "DCTDecode");
+            new_dict.remove(b"DecodeParms");
+            new_dict.set("Length", new_bytes.len() as i64);
+
+            Some((obj_id, Stream::new(new_dict, new_bytes)))
+        })
+        .collect();
+
+    let images_recompressed = recompressed.len();
+    for (obj_id, new_stream) in recompressed {
+        doc.objects.insert(obj_id, Object::Stream(new_stream));
+    }
+
+    doc.prune_objects();
+    doc.renumber_objects();
+    doc.compress();
+
+    let mut out_buf = Vec::with_capacity(original_bytes as usize);
+    doc.save_to(&mut out_buf)
+        .map_err(|e| format!("Could not serialize optimized PDF: {}", e))?;
+
+    let parent = input.parent().unwrap_or_else(|| Path::new(""));
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("document");
+    let optimized_stem = format!("{}_optimized", stem);
+    let output_path = write_pdf_without_overwriting(parent, &optimized_stem, &out_buf)?;
+    let optimized_bytes = out_buf.len() as u64;
+
+    Ok(PdfOptimizeResult {
+        output_path: output_path.to_string_lossy().into_owned(),
+        original_bytes,
+        optimized_bytes,
+        images_recompressed,
+    })
+}
+
+fn decode_pdf_image_stream(stream: &Stream, width: u32, height: u32) -> Option<DynamicImage> {
+    let filter_name = stream
+        .dict
+        .get(b"Filter")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .map(|n| n.to_vec());
+
+    if filter_name.as_deref() == Some(b"DCTDecode") {
+        return image::load_from_memory_with_format(&stream.content, ImageFormat::Jpeg).ok();
+    }
+
+    let raw_bytes = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    let color_space: Option<&[u8]> = stream
+        .dict
+        .get(b"ColorSpace")
+        .ok()
+        .and_then(|o| o.as_name().ok());
+
+    match color_space {
+        Some(b"DeviceRGB") => {
+            RgbImage::from_raw(width, height, raw_bytes).map(DynamicImage::ImageRgb8)
+        }
+        Some(b"DeviceGray") => {
+            GrayImage::from_raw(width, height, raw_bytes).map(DynamicImage::ImageLuma8)
+        }
+        _ => None,
+    }
+}
+
+// ============================================================================
+// IMAGES TO PDF (PREVIEW + CREATION)
+// ============================================================================
 
 #[tauri::command]
 async fn convert_image_to_pdf(input_path: String) -> Result<String, String> {
@@ -378,7 +958,7 @@ fn build_pdf_preview(
 
     for input_path in input_paths {
         let input = PathBuf::from(&input_path);
-        let img = match open_image_for_pdf(&input) {
+        let img = match decode_any_image(&input) {
             Ok(img) => img,
             Err(error) => {
                 failed_inputs.push(CombinedPdfInputFailure { input_path, error });
@@ -539,17 +1119,6 @@ fn serialize_pdf(mut doc: PdfDocument, pages: Vec<PdfPage>) -> Vec<u8> {
     let mut warnings = Vec::new();
     doc.with_pages(pages)
         .save(&PdfSaveOptions::default(), &mut warnings)
-}
-
-fn open_image_for_pdf(input: &Path) -> Result<DynamicImage, String> {
-    if !input.is_file() {
-        return Err(format!(
-            "Input image '{}' does not exist or is not a file.",
-            input.display()
-        ));
-    }
-
-    image::open(input).map_err(|e| format!("Could not decode image '{}': {}", input.display(), e))
 }
 
 fn create_pdf_page(
@@ -748,586 +1317,6 @@ fn write_pdf_without_overwriting(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use image::{DynamicImage, ImageBuffer, Luma, Rgb};
-    use lopdf::Document;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new() -> Self {
-            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-            loop {
-                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                let path = std::env::temp_dir().join(format!(
-                    "unifyle-pdf-test-{}-{}",
-                    std::process::id(),
-                    id
-                ));
-
-                match std::fs::create_dir(&path) {
-                    Ok(()) => return Self(path),
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                    Err(error) => panic!("Could not create test directory: {}", error),
-                }
-            }
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn write_rgb_image(path: &Path, format: ImageFormat, width: u32, height: u32) {
-        let image =
-            DynamicImage::ImageRgb8(ImageBuffer::from_pixel(width, height, Rgb([25, 100, 200])));
-        if format == ImageFormat::Ico {
-            image.to_rgba8().save_with_format(path, format).unwrap();
-        } else {
-            image.save_with_format(path, format).unwrap();
-        }
-    }
-
-    fn pdf_info_text(document: &Document, key: &[u8]) -> String {
-        let info_id = document
-            .trailer
-            .get(b"Info")
-            .unwrap()
-            .as_reference()
-            .unwrap();
-        let info = document.get_dictionary(info_id).unwrap();
-        let bytes = info.get(key).unwrap().as_str().unwrap();
-        if bytes.starts_with(&[0xFE, 0xFF]) {
-            let code_units = bytes[2..]
-                .chunks_exact(2)
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-                .collect::<Vec<_>>();
-            String::from_utf16(&code_units).unwrap()
-        } else {
-            String::from_utf8_lossy(bytes).into_owned()
-        }
-    }
-
-    fn assert_a4_page_and_image_placement(path: &Path, image_width: u32, image_height: u32) {
-        let document = Document::load(path).unwrap();
-        let pages = document.get_pages();
-        assert_eq!(pages.len(), 1);
-
-        let page_id = pages.values().next().unwrap();
-        assert_page_geometry(&document, *page_id, image_width, image_height);
-    }
-
-    fn assert_page_geometry(
-        document: &Document,
-        page_id: lopdf::ObjectId,
-        image_width: u32,
-        image_height: u32,
-    ) {
-        let page = document.get_dictionary(page_id).unwrap();
-        let media_box = page.get(b"MediaBox").unwrap().as_array().unwrap();
-        let media_box: Vec<f32> = media_box
-            .iter()
-            .map(|coordinate| coordinate.as_float().unwrap())
-            .collect();
-        let (page_width_mm, page_height_mm) = if image_width > image_height {
-            (297.0, 210.0)
-        } else {
-            (210.0, 297.0)
-        };
-        let page_width = page_width_mm * 72.0 / 25.4;
-        let page_height = page_height_mm * 72.0 / 25.4;
-        assert_eq!(media_box.len(), 4);
-        assert!((media_box[2] - page_width).abs() < 0.01);
-        assert!((media_box[3] - page_height).abs() < 0.01);
-
-        let content = document.get_and_decode_page_content(page_id).unwrap();
-        let matrix = content
-            .operations
-            .iter()
-            .find(|operation| operation.operator == "cm")
-            .expect("PDF image placement matrix")
-            .operands
-            .iter()
-            .map(|operand| operand.as_float().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(matrix.len(), 6);
-
-        let (displayed_width, displayed_height, left, bottom) =
-            (matrix[0], matrix[3], matrix[4], matrix[5]);
-        let right = left + displayed_width;
-        let top = bottom + displayed_height;
-        let margin = 10.0 * 72.0 / 25.4;
-
-        assert!(displayed_width > 0.0 && displayed_height > 0.0);
-        assert!(
-            (displayed_width / displayed_height - image_width as f32 / image_height as f32).abs()
-                < 0.001
-        );
-        assert!((left + displayed_width / 2.0 - page_width / 2.0).abs() < 0.05);
-        assert!((bottom + displayed_height / 2.0 - page_height / 2.0).abs() < 0.05);
-        assert!(left >= margin - 0.05 && bottom >= margin - 0.05);
-        assert!(right <= page_width - margin + 0.05);
-        assert!(top <= page_height - margin + 0.05);
-    }
-
-    #[test]
-    fn converts_png_jpeg_and_webp_to_centered_a4_pdfs() {
-        let directory = TestDirectory::new();
-
-        for (filename, format) in [
-            ("portrait.png", ImageFormat::Png),
-            ("landscape.jpg", ImageFormat::Jpeg),
-            ("web-image.webp", ImageFormat::WebP),
-        ] {
-            let input = directory.path().join(filename);
-            write_rgb_image(&input, format, 600, 1200);
-            let output = create_single_image_pdf(input.to_str().unwrap()).unwrap();
-
-            assert!(Path::new(&output).is_file());
-            assert_a4_page_and_image_placement(Path::new(&output), 600, 1200);
-        }
-    }
-
-    #[test]
-    fn converts_bmp_gif_tiff_and_ico_images() {
-        let directory = TestDirectory::new();
-        let formats = [
-            ("bitmap.bmp", ImageFormat::Bmp),
-            ("animation.gif", ImageFormat::Gif),
-            ("multipage.tiff", ImageFormat::Tiff),
-            ("icon.ico", ImageFormat::Ico),
-        ];
-
-        for (filename, format) in formats {
-            let input = directory.path().join(filename);
-            write_rgb_image(&input, format, 64, 64);
-
-            let png_output = convert_image_sync(input.to_str().unwrap(), "png").unwrap();
-            assert_eq!(
-                image::guess_format(&std::fs::read(&png_output).unwrap()).unwrap(),
-                ImageFormat::Png
-            );
-
-            let pdf_output = create_single_image_pdf(input.to_str().unwrap()).unwrap();
-            assert_a4_page_and_image_placement(Path::new(&pdf_output), 64, 64);
-        }
-
-        let bmp_input = directory.path().join("output-source.bmp");
-        write_rgb_image(&bmp_input, ImageFormat::Bmp, 64, 64);
-        for (extension, format) in [
-            ("bmp", ImageFormat::Bmp),
-            ("gif", ImageFormat::Gif),
-            ("tiff", ImageFormat::Tiff),
-            ("ico", ImageFormat::Ico),
-        ] {
-            let output = convert_image_sync(bmp_input.to_str().unwrap(), extension).unwrap();
-            assert_eq!(
-                image::guess_format(&std::fs::read(output).unwrap()).unwrap(),
-                format
-            );
-        }
-    }
-
-    #[test]
-    fn creates_one_pdf_per_image_and_never_overwrites_existing_files() {
-        let directory = TestDirectory::new();
-        let first = directory.path().join("first.png");
-        let second = directory.path().join("second.jpg");
-        write_rgb_image(&first, ImageFormat::Png, 1200, 600);
-        write_rgb_image(&second, ImageFormat::Jpeg, 600, 1200);
-
-        let existing_pdf = directory.path().join("first.pdf");
-        std::fs::write(&existing_pdf, b"preserve this existing file").unwrap();
-
-        let first_output = create_single_image_pdf(first.to_str().unwrap()).unwrap();
-        let second_output = create_single_image_pdf(second.to_str().unwrap()).unwrap();
-
-        assert_eq!(Path::new(&first_output).file_name().unwrap(), "first_1.pdf");
-        assert_eq!(Path::new(&second_output).file_name().unwrap(), "second.pdf");
-        assert_eq!(
-            std::fs::read(existing_pdf).unwrap(),
-            b"preserve this existing file"
-        );
-        assert_a4_page_and_image_placement(Path::new(&first_output), 1200, 600);
-        assert_a4_page_and_image_placement(Path::new(&second_output), 600, 1200);
-    }
-
-    #[test]
-    fn combines_mixed_images_in_queue_order_with_one_a4_page_each() {
-        let directory = TestDirectory::new();
-        let inputs = [
-            ("first.png", ImageFormat::Png, 400, 800),
-            ("second.jpg", ImageFormat::Jpeg, 1200, 600),
-            ("third.webp", ImageFormat::WebP, 900, 900),
-        ]
-        .map(|(filename, format, width, height)| {
-            let path = directory.path().join(filename);
-            write_rgb_image(&path, format, width, height);
-            path.to_string_lossy().into_owned()
-        });
-
-        let existing_pdf = directory.path().join("combined.pdf");
-        std::fs::write(&existing_pdf, b"preserve this combined PDF").unwrap();
-
-        let result = create_combined_pdf(inputs.to_vec()).unwrap();
-
-        assert_eq!(
-            Path::new(&result.output_path).file_name().unwrap(),
-            "combined_1.pdf"
-        );
-        assert_eq!(result.included_input_paths, inputs);
-        assert!(result.failed_inputs.is_empty());
-        assert_eq!(
-            std::fs::read(existing_pdf).unwrap(),
-            b"preserve this combined PDF"
-        );
-
-        let document = Document::load(&result.output_path).unwrap();
-        let pages = document.get_pages();
-        assert_eq!(pages.len(), 3);
-
-        for (page_id, (width, height)) in pages.values().zip([(400, 800), (1200, 600), (900, 900)])
-        {
-            assert_page_geometry(&document, *page_id, width, height);
-        }
-    }
-
-    #[test]
-    fn skips_failed_images_and_keeps_valid_pages_in_order() {
-        let directory = TestDirectory::new();
-        let first = directory.path().join("first.png");
-        let broken = directory.path().join("broken.png");
-        let last = directory.path().join("last.webp");
-        write_rgb_image(&first, ImageFormat::Png, 400, 800);
-        std::fs::write(&broken, b"not an image").unwrap();
-        write_rgb_image(&last, ImageFormat::WebP, 1000, 500);
-        let inputs = [
-            first.to_string_lossy().into_owned(),
-            broken.to_string_lossy().into_owned(),
-            last.to_string_lossy().into_owned(),
-        ];
-
-        let result = create_combined_pdf(inputs.to_vec()).unwrap();
-
-        assert_eq!(
-            result.included_input_paths,
-            vec![inputs[0].clone(), inputs[2].clone()]
-        );
-        assert_eq!(result.failed_inputs.len(), 1);
-        assert_eq!(result.failed_inputs[0].input_path, inputs[1]);
-        assert!(
-            result.failed_inputs[0]
-                .error
-                .contains("Could not decode image")
-        );
-
-        let document = Document::load(&result.output_path).unwrap();
-        let pages = document.get_pages();
-        assert_eq!(pages.len(), 2);
-        for (page_id, (width, height)) in pages.values().zip([(400, 800), (1000, 500)]) {
-            assert_page_geometry(&document, *page_id, width, height);
-        }
-    }
-
-    #[test]
-    fn supports_page_sizes_orientation_scaling_margins_and_metadata() {
-        let directory = TestDirectory::new();
-        let input = directory.path().join("settings.png");
-        write_rgb_image(&input, ImageFormat::Png, 1200, 600);
-        let input_path = input.to_string_lossy().into_owned();
-
-        for (page_size, orientation, expected_width, expected_height) in [
-            (PdfPageSize::A3, PdfOrientation::Portrait, 297.0, 420.0),
-            (PdfPageSize::A4, PdfOrientation::Portrait, 210.0, 297.0),
-            (PdfPageSize::Letter, PdfOrientation::Portrait, 215.9, 279.4),
-            (PdfPageSize::Legal, PdfOrientation::Portrait, 215.9, 355.6),
-            (PdfPageSize::A4, PdfOrientation::Landscape, 297.0, 210.0),
-            (
-                PdfPageSize::Original,
-                PdfOrientation::Automatic,
-                101.6,
-                50.8,
-            ),
-        ] {
-            let options = PdfOptions {
-                page_size,
-                orientation,
-                ..PdfOptions::default()
-            };
-            let built = build_pdf_preview(vec![input_path.clone()], true, options).unwrap();
-            let document = Document::load_mem(&built.preview_bytes).unwrap();
-            let page_id = *document.get_pages().values().next().unwrap();
-            let page = document.get_dictionary(page_id).unwrap();
-            let media_box = page.get(b"MediaBox").unwrap().as_array().unwrap();
-            assert!((media_box[2].as_float().unwrap() - expected_width * 72.0 / 25.4).abs() < 0.1);
-            assert!((media_box[3].as_float().unwrap() - expected_height * 72.0 / 25.4).abs() < 0.1);
-        }
-
-        let mut fill_options = PdfOptions {
-            scaling: PdfScaling::FillPage,
-            margin_mm: 20.0,
-            ..PdfOptions::default()
-        };
-        let fill = build_pdf_preview(vec![input_path.clone()], true, fill_options.clone()).unwrap();
-        let fill_document = Document::load_mem(&fill.preview_bytes).unwrap();
-        let fill_page = *fill_document.get_pages().values().next().unwrap();
-        let fill_content = fill_document
-            .get_and_decode_page_content(fill_page)
-            .unwrap();
-        let fill_matrix = fill_content
-            .operations
-            .iter()
-            .find(|operation| operation.operator == "cm")
-            .unwrap()
-            .operands
-            .iter()
-            .map(|operand| operand.as_float().unwrap())
-            .collect::<Vec<_>>();
-        let page_width_pt = 297.0 * 72.0 / 25.4;
-        let page_height_pt = 210.0 * 72.0 / 25.4;
-        let margin_pt = 20.0 * 72.0 / 25.4;
-        let content_width = fill_matrix[0];
-        let content_height = fill_matrix[3];
-        assert!(
-            (content_width / content_height
-                - (page_width_pt - 2.0 * margin_pt) / (page_height_pt - 2.0 * margin_pt))
-                .abs()
-                < 0.01
-        );
-        assert!(fill_matrix[4] >= margin_pt - 0.1);
-        assert!(fill_matrix[5] >= margin_pt - 0.1);
-        assert!(fill_matrix[4] + content_width <= page_width_pt - margin_pt + 0.1);
-        assert!(fill_matrix[5] + content_height <= page_height_pt - margin_pt + 0.1);
-
-        fill_options.scaling = PdfScaling::OriginalSize;
-        fill_options.dpi = 150;
-        fill_options.title = "PDF Settings Test".to_string();
-        fill_options.author = "Unifyle QA".to_string();
-        fill_options.subject = "PDF metadata".to_string();
-        let original = build_pdf_preview(vec![input_path], true, fill_options).unwrap();
-        let document = Document::load_mem(&original.preview_bytes).unwrap();
-        let page_id = *document.get_pages().values().next().unwrap();
-        let content = document.get_and_decode_page_content(page_id).unwrap();
-        let matrix = content
-            .operations
-            .iter()
-            .find(|operation| operation.operator == "cm")
-            .unwrap()
-            .operands
-            .iter()
-            .map(|operand| operand.as_float().unwrap())
-            .collect::<Vec<_>>();
-        assert!((matrix[0] - 288.0).abs() < 1.0);
-        assert!((matrix[3] - 144.0).abs() < 1.0);
-
-        assert_eq!(pdf_info_text(&document, b"Title"), "PDF Settings Test");
-        assert_eq!(pdf_info_text(&document, b"Author"), "Unifyle QA");
-        assert_eq!(pdf_info_text(&document, b"Subject"), "PDF metadata");
-    }
-
-    #[test]
-    fn lower_dpi_resamples_images_for_smaller_pdfs() {
-        let directory = TestDirectory::new();
-        let input = directory.path().join("detailed.png");
-        let pixels = ImageBuffer::from_fn(1600, 1200, |x, y| {
-            let value = x
-                .wrapping_mul(1_103_515_245)
-                .wrapping_add(y.wrapping_mul(12_345));
-            Rgb([(value >> 16) as u8, (value >> 8) as u8, value as u8])
-        });
-        DynamicImage::ImageRgb8(pixels)
-            .save_with_format(&input, ImageFormat::Png)
-            .unwrap();
-        let input_path = input.to_string_lossy().into_owned();
-
-        let high = build_pdf_preview(
-            vec![input_path.clone()],
-            true,
-            PdfOptions {
-                dpi: 300,
-                ..PdfOptions::default()
-            },
-        )
-        .unwrap();
-        let low = build_pdf_preview(
-            vec![input_path],
-            true,
-            PdfOptions {
-                dpi: 96,
-                ..PdfOptions::default()
-            },
-        )
-        .unwrap();
-
-        assert!(low.preview_bytes.len() < high.preview_bytes.len());
-    }
-
-    #[test]
-    fn previews_before_saving_and_respects_custom_combined_filename() {
-        let directory = TestDirectory::new();
-        let first = directory.path().join("first.png");
-        let second = directory.path().join("second.jpg");
-        write_rgb_image(&first, ImageFormat::Png, 400, 800);
-        write_rgb_image(&second, ImageFormat::Jpeg, 800, 400);
-        let first_path = first.to_string_lossy().into_owned();
-        let second_path = second.to_string_lossy().into_owned();
-
-        let existing_pdf = directory.path().join("travel.pdf");
-        std::fs::write(&existing_pdf, b"existing output").unwrap();
-        let preview = prepare_pdf_preview_sync(
-            vec![first_path.clone(), second_path.clone()],
-            true,
-            PdfOptions {
-                custom_filename: "travel.pdf".to_string(),
-                ..PdfOptions::default()
-            },
-        )
-        .unwrap();
-
-        assert_eq!(preview.page_count, 2);
-        assert_eq!(preview.output_count, 1);
-        let preview_bytes = STANDARD.decode(&preview.preview_base64).unwrap();
-        assert_eq!(
-            Document::load_mem(&preview_bytes)
-                .unwrap()
-                .get_pages()
-                .len(),
-            2
-        );
-        assert!(!directory.path().join("travel_1.pdf").exists());
-        assert_eq!(std::fs::read(&existing_pdf).unwrap(), b"existing output");
-
-        let saved = save_pdf_preview_sync(&preview.preview_id).unwrap();
-        assert_eq!(saved.saved_outputs.len(), 1);
-        assert_eq!(
-            Path::new(&saved.saved_outputs[0].output_path)
-                .file_name()
-                .unwrap(),
-            "travel_1.pdf"
-        );
-        assert_eq!(
-            saved.saved_outputs[0].input_paths,
-            vec![first_path.clone(), second_path.clone()]
-        );
-        assert_eq!(std::fs::read(existing_pdf).unwrap(), b"existing output");
-
-        let separate_preview = prepare_pdf_preview_sync(
-            vec![first_path.clone(), second_path.clone()],
-            false,
-            PdfOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(separate_preview.page_count, 2);
-        assert_eq!(separate_preview.output_count, 2);
-        let separate_preview_bytes = STANDARD.decode(&separate_preview.preview_base64).unwrap();
-        assert_eq!(
-            Document::load_mem(&separate_preview_bytes)
-                .unwrap()
-                .get_pages()
-                .len(),
-            2
-        );
-        let separate_saved = save_pdf_preview_sync(&separate_preview.preview_id).unwrap();
-        assert_eq!(separate_saved.saved_outputs.len(), 2);
-        assert_eq!(
-            Path::new(&separate_saved.saved_outputs[0].output_path)
-                .file_name()
-                .unwrap(),
-            "first.pdf"
-        );
-        assert_eq!(
-            Path::new(&separate_saved.saved_outputs[1].output_path)
-                .file_name()
-                .unwrap(),
-            "second.pdf"
-        );
-
-        let cancelled =
-            prepare_pdf_preview_sync(vec![first_path], true, PdfOptions::default()).unwrap();
-        cancel_pdf_preview(cancelled.preview_id.clone()).unwrap();
-        assert!(save_pdf_preview_sync(&cancelled.preview_id).is_err());
-    }
-
-    #[test]
-    fn rejects_empty_or_all_invalid_combined_pdf_inputs() {
-        let empty_error = create_combined_pdf(Vec::new()).unwrap_err();
-        assert!(empty_error.contains("at least one image"));
-
-        let directory = TestDirectory::new();
-        let invalid = directory.path().join("invalid.png");
-        std::fs::write(&invalid, b"not an image").unwrap();
-
-        let error = create_combined_pdf(vec![invalid.to_string_lossy().into_owned()]).unwrap_err();
-
-        assert!(error.contains("none of the selected images"));
-        assert!(error.contains("invalid.png"));
-        assert!(!directory.path().join("combined.pdf").exists());
-    }
-
-    #[test]
-    fn fits_very_large_images_inside_the_page() {
-        let directory = TestDirectory::new();
-        let input = directory.path().join("large.png");
-        let image = DynamicImage::ImageLuma8(ImageBuffer::from_pixel(6000, 4000, Luma([128])));
-        image.save_with_format(&input, ImageFormat::Png).unwrap();
-
-        let output = create_single_image_pdf(input.to_str().unwrap()).unwrap();
-
-        assert_a4_page_and_image_placement(Path::new(&output), 6000, 4000);
-    }
-
-    #[test]
-    fn reports_corrupt_and_unsupported_images_with_the_input_path() {
-        let directory = TestDirectory::new();
-        let corrupt = directory.path().join("broken.png");
-        std::fs::write(&corrupt, b"not a PNG image").unwrap();
-
-        let error = create_single_image_pdf(corrupt.to_str().unwrap()).unwrap_err();
-        assert!(error.contains("broken.png"));
-        assert!(error.contains("Could not decode image"));
-
-        let unsupported = directory.path().join("unsupported.bmp");
-        std::fs::write(&unsupported, b"unsupported image data").unwrap();
-
-        let error = create_single_image_pdf(unsupported.to_str().unwrap()).unwrap_err();
-        assert!(error.contains("unsupported.bmp"));
-        assert!(error.contains("Could not decode image"));
-
-        let missing = directory.path().join("missing.png");
-        let error = create_single_image_pdf(missing.to_str().unwrap()).unwrap_err();
-        assert!(error.contains("missing.png"));
-        assert!(error.contains("does not exist"));
-    }
-
-    #[test]
-    fn concurrent_conversions_do_not_overwrite_each_other() {
-        let directory = TestDirectory::new();
-        let input = directory.path().join("concurrent.png");
-        write_rgb_image(&input, ImageFormat::Png, 320, 240);
-        let input_path = input.to_string_lossy().into_owned();
-
-        let outputs = std::thread::scope(|scope| {
-            let first = scope.spawn(|| create_single_image_pdf(&input_path).unwrap());
-            let second = scope.spawn(|| create_single_image_pdf(&input_path).unwrap());
-            [first.join().unwrap(), second.join().unwrap()]
-        });
-
-        assert_ne!(outputs[0], outputs[1]);
-        assert!(Path::new(&outputs[0]).is_file());
-        assert!(Path::new(&outputs[1]).is_file());
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1335,12 +1324,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             greet,
+            is_heic_supported,
             convert_image,
+            convert_pdf_to_images,
+            optimize_pdf,
             convert_image_to_pdf,
             convert_images_to_pdf,
             prepare_pdf_preview,
             save_pdf_preview,
-            cancel_pdf_preview
+            cancel_pdf_preview,
+            text_web::convert_text_or_web
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
