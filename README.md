@@ -22,7 +22,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 | Archives | ZIP | Planned |
 | Media | MP3, WAV, MP4 | Planned |
 
-*Currently, image conversion is the implemented conversion functionality.*
+*Currently, image conversion and documents are the only implemented conversion functionality.*
 
 ## Built With
 
