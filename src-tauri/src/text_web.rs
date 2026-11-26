@@ -1,5 +1,7 @@
 use docx_rs::{Docx, Paragraph, Run, RunFonts};
-use printpdf::{BuiltinFont, Mm, Op, PdfDocument, PdfPage, PdfSaveOptions, Pt, TextItem};
+use printpdf::{
+    BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Pt, TextItem,
+};
 use pulldown_cmark::{Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd, html};
 use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
@@ -505,8 +507,7 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
     loop {
         match reader.read_event() {
             Ok(XmlEvent::Start(ref e)) => {
-                let name: &[u8] = e.local_name().as_ref();
-                match name {
+                match e.local_name().as_ref() {
                     b"p" => current_para.clear(),
                     b"t" => in_text = true,
                     b"tab" => current_para.push('\t'),
@@ -515,8 +516,7 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
                 }
             }
             Ok(XmlEvent::Empty(ref e)) => {
-                let name: &[u8] = e.local_name().as_ref();
-                match name {
+                match e.local_name().as_ref() {
                     b"tab" => current_para.push('\t'),
                     b"br" => current_para.push('\n'),
                     _ => {}
@@ -530,8 +530,7 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
                 }
             }
             Ok(XmlEvent::End(ref e)) => {
-                let name: &[u8] = e.local_name().as_ref();
-                match name {
+                match e.local_name().as_ref() {
                     b"t" => in_text = false,
                     b"p" => lines.push(current_para.clone()),
                     _ => {}
@@ -544,7 +543,6 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
     }
     Ok(lines.join("\n"))
 }
-
 
 fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
     let mut docx = Docx::new();
@@ -626,11 +624,11 @@ fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
                 cursor_y_mm = page_height_mm - margin_top_mm;
             }
 
-            let safe_line = sanitize_pdf_winansi(&line);
+          let safe_line = sanitize_pdf_winansi(&line);
             ops.push(Op::StartTextSection);
-            ops.push(Op::SetFontSizeBuiltinFont {
+            ops.push(Op::SetFont {
+                font: PdfFontHandle::Builtin(font),
                 size: Pt(font_size_pt),
-                font,
             });
             ops.push(Op::SetTextCursor {
                 pos: printpdf::Point {
@@ -638,9 +636,8 @@ fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
                     y: Mm(cursor_y_mm).into(),
                 },
             });
-            ops.push(Op::WriteTextBuiltinFont {
+         ops.push(Op::ShowText {
                 items: vec![TextItem::Text(safe_line)],
-                font,
             });
             ops.push(Op::EndTextSection);
 
