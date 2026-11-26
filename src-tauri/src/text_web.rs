@@ -1,4 +1,5 @@
-use docx_rs::{Docx, Paragraph, Run, RunFonts};
+use docx_rs::{Docx, Paragraph, Pic, Run, RunFonts};
+use image::{DynamicImage, ImageFormat, RgbaImage};
 use lopdf::Document as LopdfDocument;
 use printpdf::{
     BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Pt, TextItem,
@@ -8,9 +9,10 @@ use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
 use serde::Serialize;
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use zip::ZipArchive;
 
 #[derive(Serialize)]
@@ -26,6 +28,49 @@ struct TextBlock {
     is_heading: bool,
     heading_level: u8,
     is_code: bool,
+    image_png: Option<(Vec<u8>, u32, u32)>,
+}
+
+impl TextBlock {
+    fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_heading: false,
+            heading_level: 0,
+            is_code: false,
+            image_png: None,
+        }
+    }
+
+    fn heading(text: impl Into<String>, level: u8) -> Self {
+        Self {
+            text: text.into(),
+            is_heading: true,
+            heading_level: level,
+            is_code: false,
+            image_png: None,
+        }
+    }
+
+    fn code(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_heading: false,
+            heading_level: 0,
+            is_code: true,
+            image_png: None,
+        }
+    }
+
+    fn image(png_bytes: Vec<u8>, width_px: u32, height_px: u32) -> Self {
+        Self {
+            text: String::new(),
+            is_heading: false,
+            heading_level: 0,
+            is_code: false,
+            image_png: Some((png_bytes, width_px, height_px)),
+        }
+    }
 }
 
 #[tauri::command]
@@ -135,15 +180,7 @@ fn convert_text_or_web_sync(
         ("txt", "pdf") => {
             let txt = std::fs::read_to_string(&input)
                 .map_err(|e| format!("Could not read TXT file: {}", e))?;
-            let blocks: Vec<TextBlock> = txt
-                .lines()
-                .map(|line| TextBlock {
-                    text: line.to_string(),
-                    is_heading: false,
-                    heading_level: 0,
-                    is_code: false,
-                })
-                .collect();
+            let blocks: Vec<TextBlock> = txt.lines().map(TextBlock::plain).collect();
             let pdf_bytes = render_blocks_to_pdf(&blocks, raw_stem);
             let out_path = write_bytes_unique(parent, &stem, "pdf", &pdf_bytes)?;
             Ok(TextWebConvertResult {
@@ -156,15 +193,7 @@ fn convert_text_or_web_sync(
         ("txt", "docx") => {
             let txt = std::fs::read_to_string(&input)
                 .map_err(|e| format!("Could not read TXT file: {}", e))?;
-            let blocks: Vec<TextBlock> = txt
-                .lines()
-                .map(|line| TextBlock {
-                    text: line.to_string(),
-                    is_heading: false,
-                    heading_level: 0,
-                    is_code: false,
-                })
-                .collect();
+            let blocks: Vec<TextBlock> = txt.lines().map(TextBlock::plain).collect();
             let docx_bytes = build_docx_from_blocks(&blocks)?;
             let out_path = write_bytes_unique(parent, &stem, "docx", &docx_bytes)?;
             Ok(TextWebConvertResult {
@@ -202,17 +231,25 @@ fn convert_text_or_web_sync(
             })
         }
 
-        // 4.5 — PDF -> DOCX (Best-Effort)
+        // 4.5 — PDF -> DOCX (Best-Effort with Heading Heuristics & Page Image Embedding)
         ("pdf", "docx") => {
-            let blocks = extract_pdf_text_blocks(&input)?;
+            let (blocks, embedded_image_pages) = extract_pdf_blocks_for_docx(&input)?;
             let docx_bytes = build_docx_from_blocks(&blocks)?;
             let out_path = write_bytes_unique(parent, &stem, "docx", &docx_bytes)?;
+
+            let warning = if embedded_image_pages > 0 {
+                format!(
+                    "Best-effort PDF to DOCX conversion: embedded {} image-only/scanned page(s) as full-page images and reconstructed selectable text headings/paragraphs. Complex multi-column layouts and tables may still require manual adjustment.",
+                    embedded_image_pages
+                )
+            } else {
+                "Best-effort PDF to DOCX conversion: reconstructed headings and paragraphs from selectable text. Complex multi-column layouts, custom fonts, and tables may require manual adjustment."
+                    .to_string()
+            };
+
             Ok(TextWebConvertResult {
                 output_path: out_path.to_string_lossy().into_owned(),
-                warning: Some(
-                    "Best-effort PDF to DOCX conversion: selectable text paragraphs were extracted, but multi-column layouts, custom fonts, complex tables, and vector graphics may require manual formatting."
-                        .to_string(),
-                ),
+                warning: Some(warning),
             })
         }
 
@@ -307,12 +344,7 @@ fn parse_markdown_blocks(markdown: &str) -> Vec<TextBlock> {
                 };
             }
             Event::End(TagEnd::Heading(_)) => {
-                blocks.push(TextBlock {
-                    text: current_text.trim().to_string(),
-                    is_heading: true,
-                    heading_level,
-                    is_code: false,
-                });
+                blocks.push(TextBlock::heading(current_text.trim(), heading_level));
                 current_text.clear();
                 heading_level = 0;
             }
@@ -321,12 +353,7 @@ fn parse_markdown_blocks(markdown: &str) -> Vec<TextBlock> {
             }
             Event::End(TagEnd::CodeBlock) => {
                 for line in current_text.lines() {
-                    blocks.push(TextBlock {
-                        text: line.to_string(),
-                        is_heading: false,
-                        heading_level: 0,
-                        is_code: true,
-                    });
+                    blocks.push(TextBlock::code(line));
                 }
                 current_text.clear();
                 in_code_block = false;
@@ -336,23 +363,13 @@ fn parse_markdown_blocks(markdown: &str) -> Vec<TextBlock> {
                 current_text.push_str("- ");
             }
             Event::End(TagEnd::Item) => {
-                blocks.push(TextBlock {
-                    text: current_text.trim_end().to_string(),
-                    is_heading: false,
-                    heading_level: 0,
-                    is_code: false,
-                });
+                blocks.push(TextBlock::plain(current_text.trim_end()));
                 current_text.clear();
                 in_list_item = false;
             }
             Event::End(TagEnd::Paragraph) => {
                 if !in_list_item && !current_text.trim().is_empty() {
-                    blocks.push(TextBlock {
-                        text: current_text.trim().to_string(),
-                        is_heading: false,
-                        heading_level: 0,
-                        is_code: false,
-                    });
+                    blocks.push(TextBlock::plain(current_text.trim()));
                     current_text.clear();
                 }
             }
@@ -374,12 +391,13 @@ fn parse_markdown_blocks(markdown: &str) -> Vec<TextBlock> {
     }
 
     if !current_text.trim().is_empty() {
-        blocks.push(TextBlock {
-            text: current_text.trim().to_string(),
-            is_heading: heading_level > 0,
-            heading_level,
-            is_code: in_code_block,
-        });
+        if heading_level > 0 {
+            blocks.push(TextBlock::heading(current_text.trim(), heading_level));
+        } else if in_code_block {
+            blocks.push(TextBlock::code(current_text.trim()));
+        } else {
+            blocks.push(TextBlock::plain(current_text.trim()));
+        }
     }
 
     blocks
@@ -415,12 +433,12 @@ fn extract_html_text_blocks(html_source: &str) -> Vec<TextBlock> {
                 "p" | "div" | "br" | "li" | "h1" | "h2" | "h3" | "h4" | "tr" | "pre"
             ) {
                 if !current.trim().is_empty() {
-                    blocks.push(TextBlock {
-                        text: decode_basic_html_entities(current.trim()),
-                        is_heading: heading_level > 0,
-                        heading_level,
-                        is_code: false,
-                    });
+                    let text = decode_basic_html_entities(current.trim());
+                    if heading_level > 0 {
+                        blocks.push(TextBlock::heading(text, heading_level));
+                    } else {
+                        blocks.push(TextBlock::plain(text));
+                    }
                     current.clear();
                 }
                 heading_level = match tag_name {
@@ -447,12 +465,12 @@ fn extract_html_text_blocks(html_source: &str) -> Vec<TextBlock> {
     }
 
     if !current.trim().is_empty() {
-        blocks.push(TextBlock {
-            text: decode_basic_html_entities(current.trim()),
-            is_heading: heading_level > 0,
-            heading_level,
-            is_code: false,
-        });
+        let text = decode_basic_html_entities(current.trim());
+        if heading_level > 0 {
+            blocks.push(TextBlock::heading(text, heading_level));
+        } else {
+            blocks.push(TextBlock::plain(text));
+        }
     }
 
     blocks
@@ -612,12 +630,11 @@ fn extract_docx_blocks(docx_path: &Path) -> Result<Vec<TextBlock>, String> {
                         in_text = false;
                     }
                     b"p" => {
-                        blocks.push(TextBlock {
-                            text: current_para.clone(),
-                            is_heading: heading_level > 0,
-                            heading_level,
-                            is_code: false,
-                        });
+                        if heading_level > 0 {
+                            blocks.push(TextBlock::heading(current_para.clone(), heading_level));
+                        } else {
+                            blocks.push(TextBlock::plain(current_para.clone()));
+                        }
                     }
                     _ => {}
                 }
@@ -631,11 +648,28 @@ fn extract_docx_blocks(docx_path: &Path) -> Result<Vec<TextBlock>, String> {
     Ok(blocks)
 }
 
-
 fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
     let mut docx = Docx::new();
 
     for block in blocks {
+        if let Some((ref png_bytes, width_px, height_px)) = block.image_png {
+            // Scale embedded page image cleanly to fit ~6.2 inches (595px @ 96 DPI) wide
+            let max_width_px = 595u32;
+            let (target_w, target_h) = if width_px > max_width_px && width_px > 0 {
+                let scale = max_width_px as f32 / width_px as f32;
+                (
+                    max_width_px,
+                    ((height_px as f32 * scale).round() as u32).max(1),
+                )
+            } else {
+                (width_px.max(1), height_px.max(1))
+            };
+
+            let pic = Pic::new(png_bytes).size(target_w, target_h);
+            docx = docx.add_paragraph(Paragraph::new().add_run(Run::new().add_image(pic)));
+            continue;
+        }
+
         let mut run = Run::new().add_text(&block.text);
         if block.is_heading {
             let size_half_pts = match block.heading_level {
@@ -655,7 +689,7 @@ fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
         docx = docx.add_paragraph(Paragraph::new().add_run(run));
     }
 
-    let mut cursor = std::io::Cursor::new(Vec::new());
+    let mut cursor = Cursor::new(Vec::new());
     docx.build()
         .pack(&mut cursor)
         .map_err(|e| format!("Could not generate DOCX archive: {}", e))?;
@@ -663,11 +697,14 @@ fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
 }
 
 // ============================================================================
-// 4.5 — BEST-EFFORT PDF -> DOCX TEXT EXTRACTION
+// 4.5 — UPGRADED PDF -> DOCX (HEADING HEURISTICS + HAYRO IMAGE FALLBACK)
 // ============================================================================
 
-fn extract_pdf_text_blocks(pdf_path: &Path) -> Result<Vec<TextBlock>, String> {
-    let doc = LopdfDocument::load(pdf_path)
+fn extract_pdf_blocks_for_docx(pdf_path: &Path) -> Result<(Vec<TextBlock>, usize), String> {
+    let pdf_bytes = std::fs::read(pdf_path)
+        .map_err(|e| format!("Could not read PDF '{}': {}", pdf_path.display(), e))?;
+
+    let doc = LopdfDocument::load_mem(&pdf_bytes)
         .map_err(|e| format!("Could not load PDF '{}': {}", pdf_path.display(), e))?;
 
     if doc.is_encrypted() {
@@ -679,55 +716,188 @@ fn extract_pdf_text_blocks(pdf_path: &Path) -> Result<Vec<TextBlock>, String> {
         return Err("The PDF document contains no pages.".to_string());
     }
 
+    let hayro_pdf = hayro::Pdf::new(Arc::new(pdf_bytes)).ok();
+    let render_settings = hayro::RenderSettings {
+        x_scale: 150.0 / 72.0,
+        y_scale: 150.0 / 72.0,
+        ..Default::default()
+    };
+    let interpreter_settings = hayro::InterpreterSettings::default();
+
     let mut blocks = Vec::new();
+    let mut embedded_image_pages = 0usize;
     let total_pages = pages.len();
 
     for (idx, (page_num, _)) in pages.iter().enumerate() {
-        if total_pages > 1 {
-            blocks.push(TextBlock {
-                text: format!("Page {}", page_num),
-                is_heading: true,
-                heading_level: 2,
-                is_code: false,
-            });
-        }
-
         let extracted = doc.extract_text(&[*page_num]).unwrap_or_default();
-        let lines: Vec<&str> = extracted.lines().collect();
 
-        if lines.is_empty() {
-            blocks.push(TextBlock {
-                text: "[No selectable text found on this page — page may contain scanned images.]"
-                    .to_string(),
-                is_heading: false,
-                heading_level: 0,
-                is_code: false,
-            });
-        } else {
-            for line in lines {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    blocks.push(TextBlock {
-                        text: trimmed.to_string(),
-                        is_heading: false,
-                        heading_level: 0,
-                        is_code: false,
-                    });
+  if extracted.trim().is_empty() {
+            // Image-only / scanned page: render via hayro and embed directly into DOCX
+            if let Some(ref h_pdf) = hayro_pdf {
+                if let Ok((png_bytes, w, h)) =
+                    render_hayro_page_to_png(h_pdf, idx, &interpreter_settings, &render_settings)
+                {
+                    blocks.push(TextBlock::image(png_bytes, w, h));
+                    embedded_image_pages += 1;
+                    continue;
                 }
             }
-        }
 
-        if idx + 1 < total_pages {
-            blocks.push(TextBlock {
-                text: String::new(),
-                is_heading: false,
-                heading_level: 0,
-                is_code: false,
-            });
+            blocks.push(TextBlock::plain(
+                "[Page contained non-extractable graphics or could not be rasterized.]",
+            ));
+        } else {
+            if total_pages > 1 && idx > 0 {
+                blocks.push(TextBlock::plain(String::new()));
+                blocks.push(TextBlock::heading(format!("Page {}", page_num), 2));
+            }
+            blocks.extend(structure_extracted_pdf_text(&extracted));
         }
     }
 
-    Ok(blocks)
+    Ok((blocks, embedded_image_pages))
+}
+
+fn render_hayro_page_to_png(
+    pdf: &hayro::Pdf,
+    page_idx: usize,
+    interpreter_settings: &hayro::InterpreterSettings,
+    render_settings: &hayro::RenderSettings,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    let page = pdf
+        .pages()
+        .get(page_idx)
+        .ok_or_else(|| "PDF page index out of range.".to_string())?;
+    let pixmap = hayro::render(page, interpreter_settings, render_settings);
+    let width = pixmap.width() as u32;
+    let height = pixmap.height() as u32;
+    let mut rgba_bytes = pixmap.take_u8();
+
+    for px in rgba_bytes.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a > 0 && a < 255 {
+            px[0] = ((px[0] as u32 * 255) / a).min(255) as u8;
+            px[1] = ((px[1] as u32 * 255) / a).min(255) as u8;
+            px[2] = ((px[2] as u32 * 255) / a).min(255) as u8;
+        }
+    }
+
+    let rgba_img = RgbaImage::from_raw(width, height, rgba_bytes)
+        .ok_or_else(|| "Failed to build RGBA image from PDF page.".to_string())?;
+    let mut png_buf = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(rgba_img)
+        .write_to(&mut png_buf, ImageFormat::Png)
+        .map_err(|e| format!("Failed to encode PDF page as PNG: {}", e))?;
+
+    Ok((png_buf.into_inner(), width, height))
+}
+
+fn structure_extracted_pdf_text(raw_text: &str) -> Vec<TextBlock> {
+    let mut blocks = Vec::new();
+    let mut paragraph_buf = String::new();
+
+    for raw_line in raw_text.lines() {
+        let line = raw_line.trim();
+
+        if line.is_empty() {
+            if !paragraph_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            }
+            continue;
+        }
+
+        if let Some(level) = detect_heading_level(line) {
+            if !paragraph_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            }
+            blocks.push(TextBlock::heading(line, level));
+            continue;
+        }
+
+        if is_list_or_bullet_line(line) {
+            if !paragraph_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            }
+            blocks.push(TextBlock::plain(line));
+            continue;
+        }
+
+        if paragraph_buf.is_empty() {
+            paragraph_buf.push_str(line);
+        } else if paragraph_buf.ends_with('-') {
+            paragraph_buf.pop();
+            paragraph_buf.push_str(line);
+        } else {
+            paragraph_buf.push(' ');
+            paragraph_buf.push_str(line);
+        }
+
+        // Flush paragraph on sentence-ending punctuation when line is noticeably shorter than typical column width
+        if line.len() < 58 && matches!(line.chars().last(), Some('.' | '!' | '?' | ':')) {
+            blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+        }
+    }
+
+    if !paragraph_buf.is_empty() {
+        blocks.push(TextBlock::plain(paragraph_buf));
+    }
+
+    blocks
+}
+
+fn detect_heading_level(line: &str) -> Option<u8> {
+    let len = line.chars().count();
+    if !(3..=75).contains(&len) {
+        return None;
+    }
+    if matches!(line.chars().last(), Some('.' | ',' | ';' | '?')) {
+        return None;
+    }
+
+    let letters: Vec<char> = line.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.len() < 3 {
+        return None;
+    }
+
+    // ALL-CAPS standalone short line -> Heading 1
+    if letters.iter().all(|c| c.is_uppercase()) && len <= 60 {
+        return Some(1);
+    }
+
+    // Numbered section heading like "1. Introduction" or "2.1 System Architecture"
+    let first_token = line.split_whitespace().next().unwrap_or("");
+    let is_numbered_section = first_token.ends_with('.')
+        && first_token.len() <= 6
+        && first_token
+            .trim_end_matches('.')
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
+    if is_numbered_section && len <= 65 {
+        return Some(2);
+    }
+
+    // Title Case short line without trailing period -> Heading 2
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if (2..=9).contains(&words.len()) {
+        let capitalized_words = words
+            .iter()
+            .filter(|w| w.chars().next().map(|c| c.is_uppercase()).unwrap_or(false))
+            .count();
+        if capitalized_words * 100 / words.len() >= 75 {
+            return Some(2);
+        }
+    }
+
+    None
+}
+
+fn is_list_or_bullet_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("• ")
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+        || trimmed.starts_with("▪ ")
+        || trimmed.starts_with("➢ ")
 }
 
 // ============================================================================
@@ -749,12 +919,7 @@ fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
     let mut cursor_y_mm = page_height_mm - margin_top_mm;
 
     let effective_blocks: Vec<TextBlock> = if blocks.is_empty() {
-        vec![TextBlock {
-            text: " ".to_string(),
-            is_heading: false,
-            heading_level: 0,
-            is_code: false,
-        }]
+        vec![TextBlock::plain(" ")]
     } else {
         blocks.to_vec()
     };
