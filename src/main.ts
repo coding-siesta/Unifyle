@@ -104,7 +104,8 @@ app.innerHTML = `
               <div class="format-icon document">▤</div>
               <div>
                 <h3>Documents</h3>
-                <p>PDF, MD, HTML, TXT, DOCX</p>
+                <p>PDF, DOCX, MD, HTML, TXT</p>
+                <small>PDF to DOCX uses best-effort text extraction.</small>
               </div>
             </article>
 
@@ -171,10 +172,10 @@ app.innerHTML = `
                   <option value="pdf-optimize">Optimize PDF (Compress)</option>
                 </optgroup>
 
-                <optgroup label="Text &amp; Web Documents">
-                  <option value="pdf-doc">PDF (from MD / HTML / TXT)</option>
+                <optgroup label="Documents &amp; Web">
+                  <option value="pdf-doc">PDF (from DOCX / MD / HTML / TXT)</option>
+                  <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
                   <option value="html">HTML (from Markdown)</option>
-                  <option value="docx">DOCX (from TXT)</option>
                   <option value="txt">TXT (from DOCX)</option>
                 </optgroup>
               </select>
@@ -285,6 +286,14 @@ app.innerHTML = `
                 </select>
               </div>
             </div>
+          </section>
+
+          <!-- BEST-EFFORT PDF -> DOCX NOTICE -->
+          <section id="docx-best-effort-notice" class="pdf-settings" hidden>
+            <h3>Best-effort conversion notice</h3>
+            <p style="margin: 0; font-size: 11px; color: var(--text-secondary); line-height: 1.55;">
+              <strong>PDF → DOCX Fidelity Limitations:</strong> Unifyle extracts selectable text and page breaks into an editable Word document. Multi-column layouts, custom fonts, complex tables, scanned pages without OCR, and embedded vector graphics will not match the original PDF layout and may require manual cleanup.
+            </p>
           </section>
         </section>
       </section>
@@ -412,12 +421,14 @@ const pdfTitle = document.querySelector<HTMLInputElement>("#pdf-title")!;
 const pdfAuthor = document.querySelector<HTMLInputElement>("#pdf-author")!;
 const pdfSubject = document.querySelector<HTMLInputElement>("#pdf-subject")!;
 
-// PDF-to-Images & PDF-Optimize Settings Elements
+// PDF-to-Images, PDF-Optimize & Document Notice Elements
 const pdfToImgSettings = document.querySelector<HTMLElement>("#pdf-to-img-settings")!;
 const pdfRenderDpi = document.querySelector<HTMLSelectElement>("#pdf-render-dpi")!;
 const pdfOptimizeSettings = document.querySelector<HTMLElement>("#pdf-optimize-settings")!;
 const pdfOptPreset = document.querySelector<HTMLSelectElement>("#pdf-opt-preset")!;
 const pdfOptStripMeta = document.querySelector<HTMLSelectElement>("#pdf-opt-strip-meta")!;
+const docxBestEffortNotice =
+  document.querySelector<HTMLElement>("#docx-best-effort-notice")!;
 
 // PDF Preview Dialog Elements
 const pdfPreviewDialog = document.querySelector<HTMLDialogElement>("#pdf-preview-dialog")!;
@@ -447,6 +458,7 @@ function updatePdfSettingsVisibility(): void {
   const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
   const isOptimize = selectedFormat === "pdf-optimize";
   const isTextWeb = ["pdf-doc", "html", "docx", "txt"].includes(selectedFormat);
+  const isPdfToDocx = selectedFormat === "docx" && hasPdfFilesInQueue();
   const isPdfToImg =
     !isImageToPdf &&
     !isOptimize &&
@@ -458,6 +470,7 @@ function updatePdfSettingsVisibility(): void {
   pdfFilenameControl.hidden = selectedFormat !== "pdf-combined";
   pdfOptimizeSettings.hidden = !isOptimize;
   pdfToImgSettings.hidden = !isPdfToImg;
+  docxBestEffortNotice.hidden = !isPdfToDocx;
 
   if (isImageToPdf) {
     convertButton.textContent = "Preview PDF →";
@@ -1014,7 +1027,7 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
-  // 1. Milestone 4.4 — Text & Web Formats (MD -> HTML/PDF, HTML -> PDF, TXT -> PDF/DOCX, DOCX -> TXT)
+  // 1. Milestones 4.4 & 4.5 — Text, Web & Office Documents
   const textWebFormats = ["pdf-doc", "html", "docx", "txt"];
   if (textWebFormats.includes(selectedOutputFormat)) {
     const targetExt =

@@ -1,4 +1,5 @@
 use docx_rs::{Docx, Paragraph, Run, RunFonts};
+use lopdf::Document as LopdfDocument;
 use printpdf::{
     BuiltinFont, Mm, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Pt, TextItem,
 };
@@ -174,7 +175,12 @@ fn convert_text_or_web_sync(
 
         // 4.4 — DOCX -> TXT
         ("docx", "txt") => {
-            let plain_text = extract_docx_plain_text(&input)?;
+            let blocks = extract_docx_blocks(&input)?;
+            let plain_text = blocks
+                .into_iter()
+                .map(|b| b.text)
+                .collect::<Vec<_>>()
+                .join("\n");
             let out_path = write_bytes_unique(parent, &stem, "txt", plain_text.as_bytes())?;
             Ok(TextWebConvertResult {
                 output_path: out_path.to_string_lossy().into_owned(),
@@ -182,8 +188,36 @@ fn convert_text_or_web_sync(
             })
         }
 
+        // 4.5 — DOCX -> PDF
+        ("docx", "pdf") => {
+            let blocks = extract_docx_blocks(&input)?;
+            let pdf_bytes = render_blocks_to_pdf(&blocks, raw_stem);
+            let out_path = write_bytes_unique(parent, &stem, "pdf", &pdf_bytes)?;
+            Ok(TextWebConvertResult {
+                output_path: out_path.to_string_lossy().into_owned(),
+                warning: Some(
+                    "Converted DOCX headings and paragraphs using Unifyle's built-in layout engine (embedded charts, custom fonts, and complex tables are simplified)."
+                        .to_string(),
+                ),
+            })
+        }
+
+        // 4.5 — PDF -> DOCX (Best-Effort)
+        ("pdf", "docx") => {
+            let blocks = extract_pdf_text_blocks(&input)?;
+            let docx_bytes = build_docx_from_blocks(&blocks)?;
+            let out_path = write_bytes_unique(parent, &stem, "docx", &docx_bytes)?;
+            Ok(TextWebConvertResult {
+                output_path: out_path.to_string_lossy().into_owned(),
+                warning: Some(
+                    "Best-effort PDF to DOCX conversion: selectable text paragraphs were extracted, but multi-column layouts, custom fonts, complex tables, and vector graphics may require manual formatting."
+                        .to_string(),
+                ),
+            })
+        }
+
         _ => Err(format!(
-            "Unsupported text/web conversion: .{} → .{}",
+            "Unsupported document conversion: .{} → .{}",
             in_ext, out_ext
         )),
     }
@@ -482,10 +516,10 @@ fn try_render_html_with_headless_browser(html_content: &str) -> Option<Vec<u8>> 
 }
 
 // ============================================================================
-// DOCX -> TXT & TXT -> DOCX HELPERS
+// DOCX PARSING & GENERATION (4.4 + 4.5)
 // ============================================================================
 
-fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
+fn extract_docx_blocks(docx_path: &Path) -> Result<Vec<TextBlock>, String> {
     let file = File::open(docx_path)
         .map_err(|e| format!("Could not open DOCX file '{}': {}", docx_path.display(), e))?;
     let mut archive = ZipArchive::new(BufReader::new(file))
@@ -500,25 +534,67 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("Could not read DOCX XML content: {}", e))?;
 
     let mut reader = Reader::from_str(&xml_content);
-    let mut lines = Vec::new();
+    let mut blocks = Vec::new();
     let mut current_para = String::new();
     let mut in_text = false;
+    let mut heading_level = 0u8;
 
     loop {
         match reader.read_event() {
             Ok(XmlEvent::Start(ref e)) => {
-                match e.local_name().as_ref() {
-                    b"p" => current_para.clear(),
-                    b"t" => in_text = true,
-                    b"tab" => current_para.push('\t'),
-                    b"br" => current_para.push('\n'),
+                let local_name = e.local_name();
+                match local_name.as_ref() {
+                    b"p" => {
+                        current_para.clear();
+                        heading_level = 0;
+                    }
+                    b"t" => {
+                        in_text = true;
+                    }
+                    b"tab" => {
+                        current_para.push('\t');
+                    }
+                    b"br" => {
+                        current_para.push('\n');
+                    }
+                    b"pStyle" => {
+                        for attr in e.attributes().flatten() {
+                            let attr_key = attr.key.local_name();
+                            if attr_key.as_ref() == b"val" {
+                                let val = String::from_utf8_lossy(&attr.value).to_lowercase();
+                                if val.contains("heading1") || val == "title" {
+                                    heading_level = 1;
+                                } else if val.contains("heading2") {
+                                    heading_level = 2;
+                                } else if val.contains("heading") {
+                                    heading_level = 3;
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
             Ok(XmlEvent::Empty(ref e)) => {
-                match e.local_name().as_ref() {
+                let local_name = e.local_name();
+                match local_name.as_ref() {
                     b"tab" => current_para.push('\t'),
                     b"br" => current_para.push('\n'),
+                    b"pStyle" => {
+                        for attr in e.attributes().flatten() {
+                            let attr_key = attr.key.local_name();
+                            if attr_key.as_ref() == b"val" {
+                                let val = String::from_utf8_lossy(&attr.value).to_lowercase();
+                                if val.contains("heading1") || val == "title" {
+                                    heading_level = 1;
+                                } else if val.contains("heading2") {
+                                    heading_level = 2;
+                                } else if val.contains("heading") {
+                                    heading_level = 3;
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -530,9 +606,19 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
                 }
             }
             Ok(XmlEvent::End(ref e)) => {
-                match e.local_name().as_ref() {
-                    b"t" => in_text = false,
-                    b"p" => lines.push(current_para.clone()),
+                let local_name = e.local_name();
+                match local_name.as_ref() {
+                    b"t" => {
+                        in_text = false;
+                    }
+                    b"p" => {
+                        blocks.push(TextBlock {
+                            text: current_para.clone(),
+                            is_heading: heading_level > 0,
+                            heading_level,
+                            is_code: false,
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -541,15 +627,24 @@ fn extract_docx_plain_text(docx_path: &Path) -> Result<String, String> {
             _ => {}
         }
     }
-    Ok(lines.join("\n"))
+
+    Ok(blocks)
 }
+
 
 fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
     let mut docx = Docx::new();
 
     for block in blocks {
         let mut run = Run::new().add_text(&block.text);
-        if block.is_code {
+        if block.is_heading {
+            let size_half_pts = match block.heading_level {
+                1 => 36,
+                2 => 28,
+                _ => 24,
+            };
+            run = run.bold().size(size_half_pts);
+        } else if block.is_code {
             run = run
                 .fonts(RunFonts::new().ascii("Courier New"))
                 .size(20);
@@ -565,6 +660,74 @@ fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
         .pack(&mut cursor)
         .map_err(|e| format!("Could not generate DOCX archive: {}", e))?;
     Ok(cursor.into_inner())
+}
+
+// ============================================================================
+// 4.5 — BEST-EFFORT PDF -> DOCX TEXT EXTRACTION
+// ============================================================================
+
+fn extract_pdf_text_blocks(pdf_path: &Path) -> Result<Vec<TextBlock>, String> {
+    let doc = LopdfDocument::load(pdf_path)
+        .map_err(|e| format!("Could not load PDF '{}': {}", pdf_path.display(), e))?;
+
+    if doc.is_encrypted() {
+        return Err("Encrypted or password-protected PDFs cannot be converted to DOCX.".to_string());
+    }
+
+    let pages = doc.get_pages();
+    if pages.is_empty() {
+        return Err("The PDF document contains no pages.".to_string());
+    }
+
+    let mut blocks = Vec::new();
+    let total_pages = pages.len();
+
+    for (idx, (page_num, _)) in pages.iter().enumerate() {
+        if total_pages > 1 {
+            blocks.push(TextBlock {
+                text: format!("Page {}", page_num),
+                is_heading: true,
+                heading_level: 2,
+                is_code: false,
+            });
+        }
+
+        let extracted = doc.extract_text(&[*page_num]).unwrap_or_default();
+        let lines: Vec<&str> = extracted.lines().collect();
+
+        if lines.is_empty() {
+            blocks.push(TextBlock {
+                text: "[No selectable text found on this page — page may contain scanned images.]"
+                    .to_string(),
+                is_heading: false,
+                heading_level: 0,
+                is_code: false,
+            });
+        } else {
+            for line in lines {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    blocks.push(TextBlock {
+                        text: trimmed.to_string(),
+                        is_heading: false,
+                        heading_level: 0,
+                        is_code: false,
+                    });
+                }
+            }
+        }
+
+        if idx + 1 < total_pages {
+            blocks.push(TextBlock {
+                text: String::new(),
+                is_heading: false,
+                heading_level: 0,
+                is_code: false,
+            });
+        }
+    }
+
+    Ok(blocks)
 }
 
 // ============================================================================
@@ -624,7 +787,7 @@ fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
                 cursor_y_mm = page_height_mm - margin_top_mm;
             }
 
-          let safe_line = sanitize_pdf_winansi(&line);
+            let safe_line = sanitize_pdf_winansi(&line);
             ops.push(Op::StartTextSection);
             ops.push(Op::SetFont {
                 font: PdfFontHandle::Builtin(font),
@@ -636,7 +799,7 @@ fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
                     y: Mm(cursor_y_mm).into(),
                 },
             });
-         ops.push(Op::ShowText {
+            ops.push(Op::ShowText {
                 items: vec![TextItem::Text(safe_line)],
             });
             ops.push(Op::EndTextSection);
