@@ -18,7 +18,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 | Category | Formats | Status |
 |---|---|---|
 | Images | PNG, JPG, WEBP | Supported |
-| Documents | PDF, DOCX, TXT | Planned |
+| Documents | PDF, DOCX, TXT | Supported |
 | Archives | ZIP | Planned |
 | Media | MP3, WAV, MP4 | Planned |
 
