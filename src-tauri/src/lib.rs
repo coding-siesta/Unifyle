@@ -1,3 +1,5 @@
+mod text_web;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GrayImage, ImageFormat, RgbImage, RgbaImage};
@@ -657,7 +659,7 @@ fn decode_pdf_image_stream(stream: &Stream, width: u32, height: u32) -> Option<D
         .dict
         .get(b"ColorSpace")
         .ok()
-        .and_then(|o| o.as_name().ok());  
+        .and_then(|o| o.as_name().ok());
 
     match color_space {
         Some(b"DeviceRGB") => {
@@ -670,8 +672,10 @@ fn decode_pdf_image_stream(stream: &Stream, width: u32, height: u32) -> Option<D
     }
 }
 
-
+// ============================================================================
 // IMAGES TO PDF (PREVIEW + CREATION)
+// ============================================================================
+
 #[tauri::command]
 async fn convert_image_to_pdf(input_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || create_single_image_pdf(&input_path))
@@ -1328,7 +1332,8 @@ pub fn run() {
             convert_images_to_pdf,
             prepare_pdf_preview,
             save_pdf_preview,
-            cancel_pdf_preview
+            cancel_pdf_preview,
+            text_web::convert_text_or_web
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

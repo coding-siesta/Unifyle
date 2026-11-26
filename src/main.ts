@@ -104,7 +104,7 @@ app.innerHTML = `
               <div class="format-icon document">▤</div>
               <div>
                 <h3>Documents</h3>
-                <p>PDF (to Images, Optimize), DOCX, TXT</p>
+                <p>PDF, MD, HTML, TXT, DOCX</p>
               </div>
             </article>
 
@@ -171,9 +171,11 @@ app.innerHTML = `
                   <option value="pdf-optimize">Optimize PDF (Compress)</option>
                 </optgroup>
 
-                <optgroup label="Documents (Coming Soon)">
-                  <option value="docx" disabled>DOCX</option>
-                  <option value="txt" disabled>TXT</option>
+                <optgroup label="Text &amp; Web Documents">
+                  <option value="pdf-doc">PDF (from MD / HTML / TXT)</option>
+                  <option value="html">HTML (from Markdown)</option>
+                  <option value="docx">DOCX (from TXT)</option>
+                  <option value="txt">TXT (from DOCX)</option>
                 </optgroup>
               </select>
             </div>
@@ -325,8 +327,11 @@ app.innerHTML = `
                 <option value="tiff">TIFF</option>
                 <option value="ico">ICO</option>
               </optgroup>
-              <optgroup label="Documents">
+              <optgroup label="Documents &amp; Web">
                 <option value="pdf">PDF</option>
+                <option value="html">HTML</option>
+                <option value="docx">DOCX</option>
+                <option value="txt">TXT</option>
               </optgroup>
             </select>
           </div>
@@ -441,9 +446,11 @@ function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
   const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
   const isOptimize = selectedFormat === "pdf-optimize";
+  const isTextWeb = ["pdf-doc", "html", "docx", "txt"].includes(selectedFormat);
   const isPdfToImg =
     !isImageToPdf &&
     !isOptimize &&
+    !isTextWeb &&
     ["png", "jpg", "webp", "avif", "heic", "bmp", "tiff"].includes(selectedFormat) &&
     hasPdfFilesInQueue();
 
@@ -722,6 +729,11 @@ interface PdfOptimizeResult {
   imagesRecompressed: number;
 }
 
+interface TextWebConvertResult {
+  outputPath: string;
+  warning?: string | null;
+}
+
 let activePdfPreview: PdfPreviewSession | null = null;
 let activePdfPreviewUrl: string | null = null;
 
@@ -956,7 +968,7 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-// Handle conversion & PDF tools
+// Handle conversion & document tools
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const selectedOutputFormat = outputFormatSelect.value;
@@ -975,7 +987,11 @@ convertButton.addEventListener("click", async () => {
     "tiff",
     "ico",
     "pdf",
-    "pdf-optimize"
+    "pdf-optimize",
+    "pdf-doc",
+    "html",
+    "docx",
+    "txt"
   ];
   if (!validFormats.includes(outputFormat)) {
     alert("Please select a supported output format.");
@@ -998,7 +1014,55 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
-  // 1. PDF Optimization Flow
+  // 1. Milestone 4.4 — Text & Web Formats (MD -> HTML/PDF, HTML -> PDF, TXT -> PDF/DOCX, DOCX -> TXT)
+  const textWebFormats = ["pdf-doc", "html", "docx", "txt"];
+  if (textWebFormats.includes(selectedOutputFormat)) {
+    const targetExt =
+      selectedOutputFormat === "pdf-doc" ? "pdf" : selectedOutputFormat;
+
+    for (const file of filesWithPaths) {
+      updateFileStatus(file.id, "converting");
+    }
+    updateQueue();
+
+    let successful = 0;
+    let failed = 0;
+    const summaries: string[] = [];
+
+    for (const file of filesWithPaths) {
+      try {
+        const result = await invoke<TextWebConvertResult>("convert_text_or_web", {
+          inputPath: file.path,
+          outputFormat: targetExt
+        });
+
+        updateFileStatus(file.id, "completed", result.outputPath);
+        addToHistory({
+          fileName: file.name,
+          outputFormat: targetExt,
+          outputPath: result.outputPath
+        });
+
+        const note = result.warning ? `\nNote: ${result.warning}` : "";
+        summaries.push(`${file.name} → ${result.outputPath}${note}`);
+        successful++;
+      } catch (error) {
+        updateFileStatus(file.id, "failed", null, String(error));
+        summaries.push(`${file.name}: Failed — ${String(error)}`);
+        failed++;
+      }
+      updateQueue();
+    }
+
+    alert(
+      `Document conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}\n\n${summaries.join(
+        "\n\n"
+      )}`
+    );
+    return;
+  }
+
+  // 2. PDF Optimization Flow
   if (isOptimizePdf) {
     const pdfFiles = filesWithPaths.filter((file) =>
       file.name.toLowerCase().endsWith(".pdf")
@@ -1065,7 +1129,7 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
-  // 2. Images-to-PDF Flow
+  // 3. Images-to-PDF Flow
   if (outputFormat === "pdf") {
     const imageFiles = filesWithPaths.filter(
       (file) => !file.name.toLowerCase().endsWith(".pdf")
@@ -1084,7 +1148,7 @@ convertButton.addEventListener("click", async () => {
     return;
   }
 
-  // 3. Same-format warning (for non-PDF image files)
+  // 4. Same-format warning (for non-PDF image files)
   const normalizedOutputFormat =
     outputFormat.toLowerCase() === "jpeg" ? "jpg" : outputFormat.toLowerCase();
 
@@ -1120,7 +1184,7 @@ convertButton.addEventListener("click", async () => {
     if (!confirmed) return;
   }
 
-  // 4. Standard Image Conversion & PDF-to-Images Flow
+  // 5. Standard Image Conversion & PDF-to-Images Flow
   for (const file of filesWithPaths) {
     updateFileStatus(file.id, "converting");
   }

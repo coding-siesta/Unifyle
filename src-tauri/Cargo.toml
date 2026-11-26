@@ -28,6 +28,10 @@ printpdf = { version = "0.12.14", features = ["images", "png"] }
 lopdf = "0.47"
 hayro = "0.2"
 rayon = "1.10"
+pulldown-cmark = "0.13"
+docx-rs = "0.4"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
 
 [profile.release]
 codegen-units = 1
