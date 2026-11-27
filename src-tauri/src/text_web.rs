@@ -900,9 +900,8 @@ fn is_list_or_bullet_line(line: &str) -> bool {
         || trimmed.starts_with("➢ ")
 }
 
-// ============================================================================
 // PURE-RUST TEXT/BLOCK TO PDF TYPESETTER (printpdf)
-// ============================================================================
+
 
 fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
     let mut doc = PdfDocument::new(title);
