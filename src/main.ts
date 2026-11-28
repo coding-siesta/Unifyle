@@ -93,49 +93,6 @@ app.innerHTML = `
           <p class="upload-hint">Select one or multiple files</p>
         </section>
 
-        <section class="formats-section">
-          <div class="section-heading">
-            <h2>Supported formats</h2>
-            <span>POPULAR CATEGORIES</span>
-          </div>
-
-          <div class="format-grid">
-            <article class="format-card">
-              <div class="format-icon document">▤</div>
-              <div>
-                <h3>Documents</h3>
-                <p>PDF, DOCX, MD, HTML, TXT</p>
-                <small>PDF to DOCX uses best-effort text extraction.</small>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon image">▧</div>
-              <div>
-                <h3>Images</h3>
-                <p>PNG, JPG, WEBP, AVIF, HEIC, BMP, GIF, TIFF, ICO</p>
-                <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon archive">▣</div>
-              <div>
-                <h3>Archives</h3>
-                <p>ZIP</p>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon media">♫</div>
-              <div>
-                <h3>Media</h3>
-                <p>MP3, WAV, MP4</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
         <section class="queue-section">
           <div class="section-heading">
             <h2>Conversion queue</h2>
@@ -317,6 +274,49 @@ app.innerHTML = `
               <strong>PDF → DOCX Fidelity Limitations:</strong> Unifyle extracts selectable text and page breaks into an editable Word document. Multi-column layouts, custom fonts, complex tables, scanned pages without OCR, and embedded vector graphics will not match the original PDF layout and may require manual cleanup.
             </p>
           </section>
+        </section>
+
+        <section class="formats-section">
+          <div class="section-heading">
+            <h2>Supported formats</h2>
+            <span>POPULAR CATEGORIES</span>
+          </div>
+
+          <div class="format-grid">
+            <article class="format-card">
+              <div class="format-icon document">▤</div>
+              <div>
+                <h3>Documents</h3>
+                <p>PDF, DOCX, MD, HTML, TXT</p>
+                <small>PDF to DOCX uses best-effort text extraction.</small>
+              </div>
+            </article>
+
+            <article class="format-card">
+              <div class="format-icon image">▧</div>
+              <div>
+                <h3>Images</h3>
+                <p>PNG, JPG, WEBP, AVIF, HEIC, BMP, GIF, TIFF, ICO</p>
+                <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
+              </div>
+            </article>
+
+            <article class="format-card">
+              <div class="format-icon archive">▣</div>
+              <div>
+                <h3>Archives</h3>
+                <p>ZIP</p>
+              </div>
+            </article>
+
+            <article class="format-card">
+              <div class="format-icon media">♫</div>
+              <div>
+                <h3>Media</h3>
+                <p>MP3, WAV, MP4</p>
+              </div>
+            </article>
+          </div>
         </section>
       </section>
 
