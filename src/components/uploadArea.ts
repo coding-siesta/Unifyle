@@ -17,21 +17,23 @@ export function setupUploadArea(
       const selected = await open({
         multiple: true,
         filters: [
-          {
-            name: "Supported Images",
-            extensions: [
-              "png",
-              "jpg",
-              "jpeg",
-              "webp",
-              "bmp",
-              "gif",
-              "tif",
-              "tiff",
-              "ico"
-            ]
-          }
-        ]
+  {
+    name: "All Supported Files",
+    extensions: [
+      "png", "jpg", "jpeg", "webp", "avif", "heic", "heif",
+      "bmp", "gif", "tiff", "tif", "ico",
+        "pdf", "docx", "md", "markdown", "html", "htm", "txt", "zip", "tar"
+    ]
+  },
+  {
+    name: "Documents",
+    extensions: ["pdf", "docx", "md", "markdown", "html", "htm", "txt", "zip", "tar"]
+  },
+  {
+    name: "Images",
+    extensions: ["png", "jpg", "jpeg", "webp", "avif", "heic", "heif", "bmp", "gif", "tiff", "tif", "ico"]
+  }
+]
       });
 
       if (!selected) return;

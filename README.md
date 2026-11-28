@@ -12,6 +12,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 - **Conversion Queue** – View selected files and their conversion status.
 - **Conversion History** – Navigate through the application's history section.
 - **Error Handling** – View conversion failures and their corresponding error messages.
+- **Archives** – Create ZIP and TAR files, preview archive contents, and extract ZIP/TAR files.
 
 ## Supported Formats
 
@@ -19,10 +20,10 @@ Unifyle is a desktop application designed to make file conversion simple and con
 |---|---|---|
 | Images | PNG, JPG, WEBP | Supported |
 | Documents | PDF, DOCX, TXT | Supported |
-| Archives | ZIP | Planned |
+| Archives | ZIP, TAR | Supported |
 | Media | MP3, WAV, MP4 | Planned |
 
-*Currently, image conversion and documents are the only implemented conversion functionality.*
+*7Z support is deferred until there is a clear need and a suitable dependency.*
 
 ## Built With
 

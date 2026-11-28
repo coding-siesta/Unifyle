@@ -1,3 +1,4 @@
+mod archive;
 mod text_web;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -125,8 +126,8 @@ fn save_heic_image(img: &DynamicImage, output: &Path) -> Result<(), String> {
     };
 
     let lib_heif = LibHeif::new();
-    let mut ctx = HeifContext::new()
-        .map_err(|e| format!("Could not initialize HEIF context: {}", e))?;
+    let mut ctx =
+        HeifContext::new().map_err(|e| format!("Could not initialize HEIF context: {}", e))?;
     let mut encoder = lib_heif
         .encoder_for_format(CompressionFormat::Hevc)
         .map_err(|e| format!("HEVC encoder unavailable on this system: {}", e))?;
@@ -297,11 +298,9 @@ async fn convert_pdf_to_images(
     input_path: String,
     options: PdfToImagesOptions,
 ) -> Result<PdfToImagesResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        convert_pdf_to_images_sync(&input_path, &options)
-    })
-    .await
-    .map_err(|e| format!("Background task failed: {}", e))?
+    tauri::async_runtime::spawn_blocking(move || convert_pdf_to_images_sync(&input_path, &options))
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))?
 }
 
 fn convert_pdf_to_images_sync(
@@ -337,8 +336,7 @@ fn convert_pdf_to_images_sync(
         }
     };
 
-    let pdf_bytes =
-        std::fs::read(&input).map_err(|e| format!("Could not read PDF file: {}", e))?;
+    let pdf_bytes = std::fs::read(&input).map_err(|e| format!("Could not read PDF file: {}", e))?;
     let pdf = hayro::Pdf::new(Arc::new(pdf_bytes))
         .map_err(|e| format!("Could not parse PDF (may be encrypted or invalid): {:?}", e))?;
 
@@ -382,8 +380,12 @@ fn convert_pdf_to_images_sync(
             let height = pixmap.height() as u32;
             let mut rgba_bytes = pixmap.take_u8();
 
-            let page_filename =
-                format!("page_{:0width$}.{}", index + 1, target_ext, width = pad_width);
+            let page_filename = format!(
+                "page_{:0width$}.{}",
+                index + 1,
+                target_ext,
+                width = pad_width
+            );
             let page_path = output_dir.join(page_filename);
 
             if format == Some(ImageFormat::Jpeg) || format.is_none() {
@@ -395,9 +397,8 @@ fn convert_pdf_to_images_sync(
                     rgb_bytes.push((px[2] as u16 + inv_alpha).min(255) as u8);
                 }
 
-                let rgb_img = RgbImage::from_raw(width, height, rgb_bytes).ok_or_else(|| {
-                    format!("Failed to build RGB buffer for page {}", index + 1)
-                })?;
+                let rgb_img = RgbImage::from_raw(width, height, rgb_bytes)
+                    .ok_or_else(|| format!("Failed to build RGB buffer for page {}", index + 1))?;
 
                 if format.is_none() {
                     save_heic_image(&DynamicImage::ImageRgb8(rgb_img), &page_path)?;
@@ -424,13 +425,10 @@ fn convert_pdf_to_images_sync(
                     }
                 }
 
-                let rgba_img =
-                    RgbaImage::from_raw(width, height, rgba_bytes).ok_or_else(|| {
-                        format!("Failed to build RGBA buffer for page {}", index + 1)
-                    })?;
-                let file = File::create(&page_path).map_err(|e| {
-                    format!("Could not create file for page {}: {}", index + 1, e)
-                })?;
+                let rgba_img = RgbaImage::from_raw(width, height, rgba_bytes)
+                    .ok_or_else(|| format!("Failed to build RGBA buffer for page {}", index + 1))?;
+                let file = File::create(&page_path)
+                    .map_err(|e| format!("Could not create file for page {}: {}", index + 1, e))?;
                 let mut writer = BufWriter::with_capacity(64 * 1024, file);
                 DynamicImage::ImageRgba8(rgba_img)
                     .write_to(&mut writer, format.unwrap())
@@ -1325,6 +1323,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             is_heic_supported,
+            archive::create_archive,
+            archive::extract_archive,
+            archive::preview_archive,
             convert_image,
             convert_pdf_to_images,
             optimize_pdf,
