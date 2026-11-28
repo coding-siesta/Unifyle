@@ -152,40 +152,55 @@ app.innerHTML = `
 
           <div class="queue-actions">
             <div class="output-control">
-              <label for="output-format">Convert to</label>
-              <select id="output-format">
-                <optgroup label="Images">
-                  <option value="png" selected>PNG</option>
-                  <option value="jpg">JPG</option>
-                  <option value="webp">WEBP</option>
-                  <option value="avif">AVIF</option>
-                  <option value="heic" id="heic-option">HEIC</option>
-                  <option value="bmp">BMP</option>
-                  <option value="gif">GIF</option>
-                  <option value="tiff">TIFF</option>
-                  <option value="ico">ICO</option>
-                </optgroup>
-
-                <optgroup label="PDF Tools">
-                  <option value="pdf">PDF (one per image)</option>
-                  <option value="pdf-combined">PDF (combine images)</option>
-                  <option value="pdf-optimize">Optimize PDF (Compress)</option>
-                </optgroup>
-
-                <optgroup label="Documents &amp; Web">
-                  <option value="pdf-doc">PDF (from DOCX / MD / HTML / TXT)</option>
-                  <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
-                  <option value="html">HTML (from Markdown)</option>
-                  <option value="txt">TXT (from DOCX)</option>
-                </optgroup>
-
-                <optgroup label="Archives">
-                  <option value="archive-zip">Create ZIP archive</option>
-                  <option value="archive-tar">Create TAR archive</option>
-                  <option value="archive-extract">Extract ZIP / TAR</option>
-                  <option value="archive-preview">Preview ZIP / TAR contents</option>
-                </optgroup>
-              </select>
+              <div class="output-control-selection">
+                <span id="output-format-label" class="output-control-label">Convert to</span>
+                <div id="output-format-widget" class="output-format-widget">
+                  <button
+                    id="output-format-trigger"
+                    class="output-format-trigger"
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="output-format-dialog"
+                    aria-labelledby="output-format-label output-format-current"
+                    aria-describedby="output-format-hint"
+                  >
+                    <span id="output-format-current">PNG</span>
+                    <span class="output-format-chevron" aria-hidden="true">▾</span>
+                  </button>
+                  <select id="output-format" hidden tabindex="-1" aria-hidden="true">
+                    <optgroup label="Image conversion">
+                      <option value="png" selected>PNG</option>
+                      <option value="jpg">JPG</option>
+                      <option value="webp">WEBP</option>
+                      <option value="avif">AVIF</option>
+                      <option value="heic" id="heic-option">HEIC</option>
+                      <option value="bmp">BMP</option>
+                      <option value="gif">GIF</option>
+                      <option value="tiff">TIFF</option>
+                      <option value="ico">ICO</option>
+                    </optgroup>
+                    <optgroup label="PDF tools">
+                      <option value="pdf">PDF (one per image)</option>
+                      <option value="pdf-combined">PDF (combine images)</option>
+                      <option value="pdf-optimize">Optimize PDF (Compress)</option>
+                    </optgroup>
+                    <optgroup label="Document &amp; web conversion">
+                      <option value="pdf-doc">PDF (from DOCX / MD / HTML / TXT)</option>
+                      <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
+                      <option value="html">HTML (from Markdown)</option>
+                      <option value="txt">TXT (from DOCX)</option>
+                    </optgroup>
+                    <optgroup label="Archive tools">
+                      <option value="archive-zip">Create ZIP archive</option>
+                      <option value="archive-tar">Create TAR archive</option>
+                      <option value="archive-extract">Extract ZIP / TAR</option>
+                      <option value="archive-preview">Preview ZIP / TAR contents</option>
+                    </optgroup>
+                  </select>
+                </div>
+              </div>
+              <p id="output-format-hint" class="output-format-hint" aria-live="polite"></p>
             </div>
 
             <button class="primary-button" id="clear-queue-button" disabled>
@@ -388,6 +403,23 @@ app.innerHTML = `
       <div id="archive-preview-list" class="archive-preview-list"></div>
     </div>
   </dialog>
+
+  <dialog id="output-format-dialog" class="output-format-dialog" aria-labelledby="output-format-dialog-title">
+    <div class="output-format-dialog-content">
+      <header class="output-format-dialog-header">
+        <div>
+          <p class="eyebrow">FILE ACTION</p>
+          <h2 id="output-format-dialog-title">Choose what to do</h2>
+        </div>
+        <button id="output-format-dialog-close" class="output-format-dialog-close" type="button" aria-label="Close">×</button>
+      </header>
+      <div id="output-format-categories" class="output-format-categories" role="tablist" aria-label="File categories"></div>
+      <section class="output-format-panel" role="tabpanel">
+        <h3 id="output-format-category-title"></h3>
+        <div id="output-format-options" class="output-format-options" role="listbox" aria-label="Available actions"></div>
+      </section>
+    </div>
+  </dialog>
 `;
 
 // Theme Initialization & Selector
@@ -406,6 +438,7 @@ void invoke<boolean>("is_heic_supported")
     if (heicOption && !supported) {
       heicOption.disabled = true;
       heicOption.textContent = "HEIC (Requires libheif)";
+      syncOutputFormatMenu();
     }
   })
   .catch(() => {
@@ -430,7 +463,21 @@ const convertButton = document.querySelector<HTMLButtonElement>("#convert-button
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
 const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
 const outputFormatLabel =
-  document.querySelector<HTMLLabelElement>('label[for="output-format"]')!;
+  document.querySelector<HTMLSpanElement>("#output-format-label")!;
+const outputFormatTrigger =
+  document.querySelector<HTMLButtonElement>("#output-format-trigger")!;
+const outputFormatCurrent =
+  document.querySelector<HTMLSpanElement>("#output-format-current")!;
+const outputFormatDialog =
+  document.querySelector<HTMLDialogElement>("#output-format-dialog")!;
+const outputFormatCategories =
+  document.querySelector<HTMLDivElement>("#output-format-categories")!;
+const outputFormatCategoryTitle =
+  document.querySelector<HTMLHeadingElement>("#output-format-category-title")!;
+const outputFormatOptions =
+  document.querySelector<HTMLDivElement>("#output-format-options")!;
+const outputFormatHint =
+  document.querySelector<HTMLParagraphElement>("#output-format-hint")!;
 
 // Image-to-PDF Settings Elements
 const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
@@ -477,6 +524,146 @@ function hasPdfFilesInQueue(): boolean {
   return getSelectedFiles().some((file) => file.name.toLowerCase().endsWith(".pdf"));
 }
 
+function getOutputFormatGroups(): HTMLOptGroupElement[] {
+  return Array.from(outputFormatSelect.children).filter(
+    (child): child is HTMLOptGroupElement => child instanceof HTMLOptGroupElement
+  );
+}
+
+function syncOutputFormatMenu(): void {
+  const selectedOption = outputFormatSelect.selectedOptions[0];
+  if (selectedOption) {
+    outputFormatCurrent.textContent = selectedOption.textContent?.trim() ?? "";
+  }
+
+  outputFormatOptions.querySelectorAll<HTMLButtonElement>("[data-format]").forEach((item) => {
+    const option = Array.from(outputFormatSelect.options).find(
+      (candidate) => candidate.value === item.dataset.format
+    );
+    const selected = item.dataset.format === outputFormatSelect.value;
+    if (option) item.textContent = option.textContent?.trim() ?? "";
+    item.disabled = option?.disabled ?? true;
+    item.setAttribute("aria-selected", String(selected));
+  });
+}
+
+function closeOutputFormatMenu(): void {
+  if (outputFormatDialog.open) outputFormatDialog.close();
+  outputFormatTrigger.setAttribute("aria-expanded", "false");
+}
+
+function renderOutputFormatGroup(group: HTMLOptGroupElement): void {
+  outputFormatCategoryTitle.textContent = group.label;
+  outputFormatCategories.querySelectorAll<HTMLButtonElement>("[data-category]").forEach((tab) => {
+    const active = tab.dataset.category === group.label;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  outputFormatOptions.replaceChildren();
+
+  Array.from(group.children).forEach((optionElement) => {
+    if (!(optionElement instanceof HTMLOptionElement)) return;
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "output-format-option";
+    option.setAttribute("role", "option");
+    option.dataset.format = optionElement.value;
+    option.textContent = optionElement.textContent?.trim() ?? "";
+    option.disabled = optionElement.disabled;
+    option.setAttribute("aria-selected", String(optionElement.selected));
+    option.addEventListener("click", () => {
+      outputFormatSelect.value = optionElement.value;
+      outputFormatSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      closeOutputFormatMenu();
+      outputFormatTrigger.focus();
+    });
+    outputFormatOptions.append(option);
+  });
+}
+
+function openOutputFormatMenu(): void {
+  const selectedOption = outputFormatSelect.selectedOptions[0];
+  const selectedGroup =
+    selectedOption?.parentElement instanceof HTMLOptGroupElement
+      ? selectedOption.parentElement
+      : getOutputFormatGroups()[0];
+  if (!selectedGroup) return;
+
+  renderOutputFormatGroup(selectedGroup);
+  outputFormatDialog.showModal();
+  outputFormatTrigger.setAttribute("aria-expanded", "true");
+  syncOutputFormatMenu();
+  outputFormatOptions.querySelector<HTMLButtonElement>(
+    '[aria-selected="true"]:not(:disabled)'
+  )?.focus();
+}
+
+function buildOutputFormatMenu(): void {
+  const groups = getOutputFormatGroups();
+  const categoryNames: Record<string, string> = {
+    "Image conversion": "Images",
+    "PDF tools": "PDF",
+    "Document & web conversion": "Documents & web",
+    "Archive tools": "Archives"
+  };
+
+  outputFormatCategories.replaceChildren();
+  groups.forEach((group) => {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "output-format-category";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", "output-format-options");
+    tab.dataset.category = group.label;
+    tab.textContent = categoryNames[group.label] ?? group.label;
+    tab.addEventListener("click", () => {
+      renderOutputFormatGroup(group);
+    });
+    outputFormatCategories.append(tab);
+  });
+
+  const selectedOption = outputFormatSelect.selectedOptions[0];
+  const selectedGroup =
+    selectedOption?.parentElement instanceof HTMLOptGroupElement
+      ? selectedOption.parentElement
+      : groups[0];
+  if (selectedGroup) renderOutputFormatGroup(selectedGroup);
+}
+
+buildOutputFormatMenu();
+outputFormatTrigger.addEventListener("click", openOutputFormatMenu);
+outputFormatTrigger.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    openOutputFormatMenu();
+  }
+});
+outputFormatCategories.addEventListener("keydown", (event) => {
+  const tabs = Array.from(
+    outputFormatCategories.querySelectorAll<HTMLButtonElement>("[role=tab]")
+  );
+  const currentIndex = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+  let nextIndex: number | null = null;
+  if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+  if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+  if (event.key === "Home") nextIndex = 0;
+  if (event.key === "End") nextIndex = tabs.length - 1;
+  if (nextIndex !== null && tabs.length > 0) {
+    event.preventDefault();
+    tabs[nextIndex].click();
+    tabs[nextIndex].focus();
+  }
+});
+outputFormatDialog.addEventListener("close", () => {
+  outputFormatTrigger.setAttribute("aria-expanded", "false");
+  outputFormatTrigger.focus();
+});
+document.querySelector<HTMLButtonElement>("#output-format-dialog-close")!
+  .addEventListener("click", closeOutputFormatMenu);
+outputFormatDialog.addEventListener("click", (event) => {
+  if (event.target === outputFormatDialog) closeOutputFormatMenu();
+});
+
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
   const isArchiveAction = selectedFormat.startsWith("archive-");
@@ -513,8 +700,32 @@ function updatePdfSettingsVisibility(): void {
     convertButton.textContent = "Convert Files →";
   }
 
-  outputFormatSelect.setAttribute("aria-label", isArchiveAction ? "Archive action" : "Output format");
   outputFormatLabel.textContent = isArchiveAction ? "Archive action" : "Convert to";
+  outputFormatHint.textContent = getOutputFormatHint(selectedFormat);
+  syncOutputFormatMenu();
+}
+
+function getOutputFormatHint(format: string): string {
+  const imageFormats = ["png", "jpg", "webp", "avif", "heic", "bmp", "gif", "tiff"];
+  if (imageFormats.includes(format)) {
+    return `Convert supported images to ${format.toUpperCase()}. Queued PDFs are rendered as image pages.`;
+  }
+
+  const hints: Record<string, string> = {
+    ico: "Convert supported images to ICO format.",
+    pdf: "Preview the result, then save one PDF for each queued image.",
+    "pdf-combined": "Preview and save all queued images together in one PDF.",
+    "pdf-optimize": "Compress queued PDFs. Choose a quality preset in the settings below.",
+    "pdf-doc": "Convert supported DOCX, Markdown, HTML, or TXT files to PDF.",
+    docx: "Convert TXT files or extract selectable text from PDFs into DOCX.",
+    html: "Convert Markdown files to HTML.",
+    txt: "Extract text from DOCX files into plain text.",
+    "archive-zip": "Package queued files into a ZIP. Files need unique names; the archive is saved beside the first file.",
+    "archive-tar": "Package queued files into a TAR. Files need unique names; the archive is saved beside the first file.",
+    "archive-extract": "Extract queued ZIP or TAR archives into a new folder beside each archive.",
+    "archive-preview": "Preview the contents of exactly one queued ZIP or TAR archive."
+  };
+  return hints[format] ?? "Choose an action for the files in the queue.";
 }
 
 function updateQueue(): void {

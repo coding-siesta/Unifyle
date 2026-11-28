@@ -603,17 +603,33 @@ button {
 }
 
 .output-control {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.output-control-selection {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.output-control label {
+.output-control-label {
+  flex-shrink: 0;
   font-size: 11px;
   color: var(--text-secondary);
 }
 
-.output-control select,
+.output-format-widget {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.output-format-trigger,
 #history-search,
 #history-format-filter {
   padding: 9px 13px;
@@ -625,7 +641,161 @@ button {
   outline: none;
 }
 
-.output-control select optgroup,
+.output-format-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  text-align: left;
+}
+
+.output-format-trigger:focus-visible,
+.output-format-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.output-format-chevron {
+  color: var(--text-muted);
+}
+
+.output-format-dialog {
+  width: min(600px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.45);
+}
+
+.output-format-dialog::backdrop {
+  background: rgba(17, 18, 24, 0.68);
+}
+
+.output-format-dialog-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+}
+
+.output-format-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.output-format-dialog-header .eyebrow {
+  margin: 0 0 6px;
+}
+
+.output-format-dialog-header h2 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 18px;
+}
+
+.output-format-dialog-close {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border-input);
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 21px;
+  line-height: 1;
+}
+
+.output-format-categories {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.output-format-category {
+  min-width: 0;
+  padding: 9px 8px;
+  border: 1px solid var(--border-input);
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.output-format-category[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-text);
+}
+
+.output-format-panel h3 {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.output-format-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.output-format-option {
+  min-height: 54px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.output-format-option:hover:not(:disabled),
+.output-format-option[aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--bg-accent-soft);
+  color: var(--accent-text);
+}
+
+.output-format-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .output-format-categories {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .output-format-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.output-format-hint {
+  margin: 0;
+  padding-left: 1px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 #history-format-filter optgroup {
   background: var(--bg-surface);
   color: var(--text-muted);
@@ -633,7 +803,6 @@ button {
   font-style: normal;
 }
 
-.output-control select option,
 #history-format-filter option {
   background: var(--bg-surface);
   color: var(--text-strong);
