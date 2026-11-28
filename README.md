@@ -13,6 +13,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 - **Conversion History** – Navigate through the application's history section.
 - **Error Handling** – View conversion failures and their corresponding error messages.
 - **Archives** – Create ZIP and TAR files, preview archive contents, and extract ZIP/TAR files.
+- **Audio Conversion** – Convert MP3, WAV, FLAC, AAC, and OGG audio with selectable bitrate for lossy formats.
 
 ## Supported Formats
 
@@ -21,7 +22,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 | Images | PNG, JPG, WEBP | Supported |
 | Documents | PDF, DOCX, TXT | Supported |
 | Archives | ZIP, TAR | Supported |
-| Media | MP3, WAV, MP4 | Planned |
+| Audio | MP3, WAV, FLAC, AAC, OGG | Supported (requires FFmpeg) |
 
 *7Z support is deferred until there is a clear need and a suitable dependency.*
 
@@ -30,6 +31,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 - **Tauri 2** – Desktop application framework
 - **TypeScript** – Frontend development
 - **Rust** – Backend functionality
+- **FFmpeg** – Audio decoding and encoding (must be installed and available on `PATH`)
 - **Vite** – Development server and build tooling
 - **Image Crate** – Image processing and conversion
 
@@ -41,6 +43,7 @@ Before running Unifyle, make sure you have installed:
 
 - [Node.js](https://nodejs.org/)
 - [Rust](https://www.rust-lang.org/tools/install)
+- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio conversion)
 - [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (Windows)
 
 ### Installation
@@ -71,7 +74,7 @@ Before running Unifyle, make sure you have installed:
 
 ## Project Status
 
-Unifyle is currently under development. Image conversion is implemented, while additional file formats and features are planned for future updates.
+Unifyle is currently under development. Image, audio, document, and archive tools are implemented, while additional formats and features are planned for future updates.
 
 ## Contributing
 

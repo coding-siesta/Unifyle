@@ -868,6 +868,13 @@ button {
   font-size: 11px;
 }
 
+.audio-setting-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 .pdf-setting input,
 .pdf-setting select {
   width: 100%;

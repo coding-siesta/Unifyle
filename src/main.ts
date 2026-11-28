@@ -55,7 +55,7 @@ app.innerHTML = `
             <option value="dark">Dark</option>
           </select>
         </div>
-        <div class="version">UNIFYLE DESKTOP <span>v0.6.1</span></div>
+        <div class="version">UNIFYLE DESKTOP <span>v0.1.7.2</span></div>
       </div>
     </aside>
 
@@ -147,6 +147,13 @@ app.innerHTML = `
                       <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
                       <option value="html">HTML (from Markdown)</option>
                       <option value="txt">TXT (from DOCX)</option>
+                    </optgroup>
+                    <optgroup label="Audio conversion">
+                      <option value="mp3">MP3</option>
+                      <option value="wav">WAV</option>
+                      <option value="flac">FLAC</option>
+                      <option value="aac">AAC</option>
+                      <option value="ogg">OGG (Vorbis)</option>
                     </optgroup>
                     <optgroup label="Archive tools">
                       <option value="archive-zip">Create ZIP archive</option>
@@ -267,6 +274,25 @@ app.innerHTML = `
             </div>
           </section>
 
+          <section id="audio-settings" class="pdf-settings" hidden>
+            <h3>Audio settings</h3>
+            <div class="pdf-settings-grid">
+              <div class="pdf-setting">
+                <label for="audio-bitrate">Bitrate</label>
+                <select id="audio-bitrate">
+                  <option value="64">64 kbps</option>
+                  <option value="96">96 kbps</option>
+                  <option value="128">128 kbps</option>
+                  <option value="160">160 kbps</option>
+                  <option value="192" selected>192 kbps</option>
+                  <option value="256">256 kbps</option>
+                  <option value="320">320 kbps</option>
+                </select>
+                <p id="audio-bitrate-hint" class="audio-setting-hint"></p>
+              </div>
+            </div>
+          </section>
+
           <!-- BEST-EFFORT PDF -> DOCX NOTICE -->
           <section id="docx-best-effort-notice" class="pdf-settings" hidden>
             <h3>Best-effort conversion notice</h3>
@@ -313,7 +339,7 @@ app.innerHTML = `
               <div class="format-icon media">♫</div>
               <div>
                 <h3>Media</h3>
-                <p>MP3, WAV, MP4</p>
+                <p>MP3, WAV, FLAC, AAC, OGG</p>
               </div>
             </article>
           </div>
@@ -363,6 +389,13 @@ app.innerHTML = `
                 <option value="html">HTML</option>
                 <option value="docx">DOCX</option>
                 <option value="txt">TXT</option>
+              </optgroup>
+              <optgroup label="Audio">
+                <option value="mp3">MP3</option>
+                <option value="wav">WAV</option>
+                <option value="flac">FLAC</option>
+                <option value="aac">AAC</option>
+                <option value="ogg">OGG</option>
               </optgroup>
               <optgroup label="Archives">
                 <option value="zip">ZIP</option>
@@ -437,6 +470,7 @@ void invoke<boolean>("is_heic_supported")
     const heicOption = document.querySelector<HTMLOptionElement>("#heic-option");
     if (heicOption && !supported) {
       heicOption.disabled = true;
+      heicOption.dataset.unsupported = "true";
       heicOption.textContent = "HEIC (Requires libheif)";
       syncOutputFormatMenu();
     }
@@ -498,6 +532,10 @@ const pdfRenderDpi = document.querySelector<HTMLSelectElement>("#pdf-render-dpi"
 const pdfOptimizeSettings = document.querySelector<HTMLElement>("#pdf-optimize-settings")!;
 const pdfOptPreset = document.querySelector<HTMLSelectElement>("#pdf-opt-preset")!;
 const pdfOptStripMeta = document.querySelector<HTMLSelectElement>("#pdf-opt-strip-meta")!;
+const audioSettings = document.querySelector<HTMLElement>("#audio-settings")!;
+const audioBitrate = document.querySelector<HTMLSelectElement>("#audio-bitrate")!;
+const audioBitrateHint =
+  document.querySelector<HTMLParagraphElement>("#audio-bitrate-hint")!;
 const docxBestEffortNotice =
   document.querySelector<HTMLElement>("#docx-best-effort-notice")!;
 
@@ -519,6 +557,12 @@ const queueElements = {
   convertButton,
   clearQueueButton
 };
+
+const audioFormats = ["mp3", "wav", "flac", "aac", "ogg"];
+
+function isAudioFileName(name: string): boolean {
+  return /\.(mp3|wav|flac|aac|ogg)$/i.test(name);
+}
 
 function hasPdfFilesInQueue(): boolean {
   return getSelectedFiles().some((file) => file.name.toLowerCase().endsWith(".pdf"));
@@ -604,6 +648,7 @@ function buildOutputFormatMenu(): void {
     "Image conversion": "Images",
     "PDF tools": "PDF",
     "Document & web conversion": "Documents & web",
+    "Audio conversion": "Audio",
     "Archive tools": "Archives"
   };
 
@@ -666,6 +711,8 @@ outputFormatDialog.addEventListener("click", (event) => {
 
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
+  const isAudioFormat = ["mp3", "wav", "flac", "aac", "ogg"].includes(selectedFormat);
+  const isLosslessAudio = selectedFormat === "wav" || selectedFormat === "flac";
   const isArchiveAction = selectedFormat.startsWith("archive-");
   const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
   const isOptimize = selectedFormat === "pdf-optimize";
@@ -683,8 +730,15 @@ function updatePdfSettingsVisibility(): void {
   pdfOptimizeSettings.hidden = !isOptimize;
   pdfToImgSettings.hidden = !isPdfToImg;
   docxBestEffortNotice.hidden = !isPdfToDocx;
+  audioSettings.hidden = !isAudioFormat;
+  audioBitrate.disabled = isLosslessAudio;
+  audioBitrateHint.textContent = isLosslessAudio
+    ? `Bitrate selection does not apply to lossless ${selectedFormat.toUpperCase()} audio.`
+    : "Used for MP3, AAC, and OGG output.";
 
-  if (isImageToPdf) {
+  if (isAudioFormat) {
+    convertButton.textContent = "Convert Audio →";
+  } else if (isImageToPdf) {
     convertButton.textContent = "Preview PDF →";
   } else if (isOptimize) {
     convertButton.textContent = "Optimize PDF →";
@@ -701,7 +755,11 @@ function updatePdfSettingsVisibility(): void {
   }
 
   outputFormatLabel.textContent = isArchiveAction ? "Archive action" : "Convert to";
-  outputFormatHint.textContent = getOutputFormatHint(selectedFormat);
+  const formatHint = getOutputFormatHint(selectedFormat);
+  const hasAudioFiles = getSelectedFiles().some((file) => isAudioFileName(file.name));
+  outputFormatHint.textContent = hasAudioFiles
+    ? `Audio files can only be converted to audio formats or included in an archive. ${formatHint}`
+    : formatHint;
   syncOutputFormatMenu();
 }
 
@@ -712,6 +770,11 @@ function getOutputFormatHint(format: string): string {
   }
 
   const hints: Record<string, string> = {
+    mp3: "Convert supported audio files to MP3.",
+    wav: "Convert supported audio files to lossless WAV.",
+    flac: "Convert supported audio files to lossless FLAC.",
+    aac: "Convert supported audio files to AAC.",
+    ogg: "Convert supported audio files to OGG Vorbis.",
     ico: "Convert supported images to ICO format.",
     pdf: "Preview the result, then save one PDF for each queued image.",
     "pdf-combined": "Preview and save all queued images together in one PDF.",
@@ -729,6 +792,18 @@ function getOutputFormatHint(format: string): string {
 }
 
 function updateQueue(): void {
+  const hasAudioFiles = getSelectedFiles().some((file) => isAudioFileName(file.name));
+  outputFormatSelect.querySelectorAll<HTMLOptionElement>("option").forEach((option) => {
+    const disallowedForAudio =
+      hasAudioFiles &&
+      !audioFormats.includes(option.value) &&
+      !option.value.startsWith("archive-");
+    option.disabled = disallowedForAudio || option.dataset.unsupported === "true";
+  });
+  if (outputFormatSelect.selectedOptions[0]?.disabled) {
+    outputFormatSelect.value = audioFormats[0];
+  }
+
   renderFiles(queueElements, getSelectedFiles());
   updatePdfSettingsVisibility();
 }
@@ -1275,6 +1350,16 @@ async function previewArchive(file: SelectedFile & { path: string }): Promise<vo
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const selectedOutputFormat = outputFormatSelect.value;
+  const hasAudioFiles = selectedFiles.some((file) => isAudioFileName(file.name));
+  if (
+    hasAudioFiles &&
+    !audioFormats.includes(selectedOutputFormat) &&
+    !selectedOutputFormat.startsWith("archive-")
+  ) {
+    alert("Audio files can only be converted to audio formats or included in an archive.");
+    return;
+  }
+
   const isArchiveCreate =
     selectedOutputFormat === "archive-zip" || selectedOutputFormat === "archive-tar";
   const isArchiveExtract = selectedOutputFormat === "archive-extract";
@@ -1379,7 +1464,12 @@ convertButton.addEventListener("click", async () => {
     "pdf-doc",
     "html",
     "docx",
-    "txt"
+    "txt",
+    "mp3",
+    "wav",
+    "flac",
+    "aac",
+    "ogg"
   ];
   if (!validFormats.includes(outputFormat)) {
     alert("Please select a supported output format.");
@@ -1398,6 +1488,48 @@ convertButton.addEventListener("click", async () => {
       isCombinedPdf
         ? "Select at least one image with a file path to combine into a PDF."
         : "Please add files using Browse Files or drag and drop."
+    );
+    return;
+  }
+
+  if (audioFormats.includes(outputFormat)) {
+    const audioFiles = filesWithPaths.filter((file) => isAudioFileName(file.name));
+    if (audioFiles.length === 0) {
+      alert("Please add at least one MP3, WAV, FLAC, AAC, or OGG audio file.");
+      return;
+    }
+
+    audioFiles.forEach((file) => updateFileStatus(file.id, "converting"));
+    updateQueue();
+
+    let successful = 0;
+    let failed = 0;
+    const summaries: string[] = [];
+    for (const file of audioFiles) {
+      try {
+        const outputPath = await invoke<string>("convert_audio", {
+          inputPath: file.path,
+          outputFormat,
+          bitrateKbps: Number(audioBitrate.value)
+        });
+        updateFileStatus(file.id, "completed", outputPath);
+        addToHistory({
+          fileName: file.name,
+          outputFormat,
+          outputPath
+        });
+        summaries.push(`${file.name} → ${outputPath}`);
+        successful++;
+      } catch (error) {
+        updateFileStatus(file.id, "failed", null, String(error));
+        summaries.push(`${file.name}: Failed — ${String(error)}`);
+        failed++;
+      }
+      updateQueue();
+    }
+
+    alert(
+      `Audio conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}\n\n${summaries.join("\n\n")}`
     );
     return;
   }

@@ -1,4 +1,5 @@
 mod archive;
+mod audio;
 mod text_web;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -1323,6 +1324,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             is_heic_supported,
+            audio::convert_audio,
             archive::create_archive,
             archive::extract_archive,
             archive::preview_archive,
