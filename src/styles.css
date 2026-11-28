@@ -729,6 +729,67 @@ button {
   background: rgba(17, 18, 24, 0.68);
 }
 
+.archive-preview-dialog {
+  width: min(700px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 18px;
+  overflow: hidden;
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.45);
+}
+
+.archive-preview-dialog::backdrop {
+  background: rgba(17, 18, 24, 0.68);
+}
+
+.archive-preview-content {
+  display: flex;
+  max-height: calc(100vh - 68px);
+  flex-direction: column;
+}
+
+.archive-preview-content h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-preview-content > p {
+  margin: 12px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.archive-preview-list {
+  overflow: auto;
+  border: 1px solid var(--border-input);
+  border-radius: 7px;
+}
+
+.archive-entry {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-main);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.archive-entry:last-child {
+  border-bottom: 0;
+}
+
+.archive-entry-name {
+  overflow: hidden;
+  color: var(--text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pdf-preview-content {
   display: flex;
   max-height: calc(100vh - 32px);

@@ -22,12 +22,12 @@ export function setupUploadArea(
     extensions: [
       "png", "jpg", "jpeg", "webp", "avif", "heic", "heif",
       "bmp", "gif", "tiff", "tif", "ico",
-      "pdf", "docx", "md", "markdown", "html", "htm", "txt"
+        "pdf", "docx", "md", "markdown", "html", "htm", "txt", "zip", "tar"
     ]
   },
   {
     name: "Documents",
-    extensions: ["pdf", "docx", "md", "markdown", "html", "htm", "txt"]
+    extensions: ["pdf", "docx", "md", "markdown", "html", "htm", "txt", "zip", "tar"]
   },
   {
     name: "Images",

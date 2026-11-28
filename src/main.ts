@@ -178,6 +178,13 @@ app.innerHTML = `
                   <option value="html">HTML (from Markdown)</option>
                   <option value="txt">TXT (from DOCX)</option>
                 </optgroup>
+
+                <optgroup label="Archives">
+                  <option value="archive-zip">Create ZIP archive</option>
+                  <option value="archive-tar">Create TAR archive</option>
+                  <option value="archive-extract">Extract ZIP / TAR</option>
+                  <option value="archive-preview">Preview ZIP / TAR contents</option>
+                </optgroup>
               </select>
             </div>
 
@@ -342,6 +349,10 @@ app.innerHTML = `
                 <option value="docx">DOCX</option>
                 <option value="txt">TXT</option>
               </optgroup>
+              <optgroup label="Archives">
+                <option value="zip">ZIP</option>
+                <option value="tar">TAR</option>
+              </optgroup>
             </select>
           </div>
 
@@ -364,6 +375,17 @@ app.innerHTML = `
         <button id="pdf-preview-cancel" class="primary-button" type="button" disabled>Cancel</button>
         <button id="pdf-preview-save" class="convert-button" type="button" disabled>Save PDF</button>
       </footer>
+    </div>
+  </dialog>
+
+  <dialog id="archive-preview-dialog" class="archive-preview-dialog" aria-labelledby="archive-preview-title">
+    <div class="archive-preview-content">
+      <header class="pdf-preview-header">
+        <h2 id="archive-preview-title">Archive contents</h2>
+        <button id="archive-preview-close" class="primary-button" type="button">Close</button>
+      </header>
+      <p id="archive-preview-summary" aria-live="polite"></p>
+      <div id="archive-preview-list" class="archive-preview-list"></div>
     </div>
   </dialog>
 `;
@@ -407,6 +429,8 @@ const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
 const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
 const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
 const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
+const outputFormatLabel =
+  document.querySelector<HTMLLabelElement>('label[for="output-format"]')!;
 
 // Image-to-PDF Settings Elements
 const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
@@ -455,6 +479,7 @@ function hasPdfFilesInQueue(): boolean {
 
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
+  const isArchiveAction = selectedFormat.startsWith("archive-");
   const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
   const isOptimize = selectedFormat === "pdf-optimize";
   const isTextWeb = ["pdf-doc", "html", "docx", "txt"].includes(selectedFormat);
@@ -476,9 +501,20 @@ function updatePdfSettingsVisibility(): void {
     convertButton.textContent = "Preview PDF →";
   } else if (isOptimize) {
     convertButton.textContent = "Optimize PDF →";
+  } else if (selectedFormat === "archive-zip") {
+    convertButton.textContent = "Create ZIP →";
+  } else if (selectedFormat === "archive-tar") {
+    convertButton.textContent = "Create TAR →";
+  } else if (selectedFormat === "archive-extract") {
+    convertButton.textContent = "Extract Archives →";
+  } else if (selectedFormat === "archive-preview") {
+    convertButton.textContent = "Preview Contents →";
   } else {
     convertButton.textContent = "Convert Files →";
   }
+
+  outputFormatSelect.setAttribute("aria-label", isArchiveAction ? "Archive action" : "Output format");
+  outputFormatLabel.textContent = isArchiveAction ? "Archive action" : "Convert to";
 }
 
 function updateQueue(): void {
@@ -981,10 +1017,138 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+interface ArchiveEntry {
+  name: string;
+  size: number;
+  isDirectory: boolean;
+}
+
+const archivePreviewDialog =
+  document.querySelector<HTMLDialogElement>("#archive-preview-dialog")!;
+const archivePreviewTitle =
+  document.querySelector<HTMLHeadingElement>("#archive-preview-title")!;
+const archivePreviewSummary =
+  document.querySelector<HTMLParagraphElement>("#archive-preview-summary")!;
+const archivePreviewList =
+  document.querySelector<HTMLDivElement>("#archive-preview-list")!;
+document
+  .querySelector<HTMLButtonElement>("#archive-preview-close")!
+  .addEventListener("click", () => archivePreviewDialog.close());
+
+async function previewArchive(file: SelectedFile & { path: string }): Promise<void> {
+  archivePreviewTitle.textContent = `Contents of ${file.name}`;
+  archivePreviewSummary.textContent = "Loading archive contents…";
+  archivePreviewList.innerHTML = "";
+  archivePreviewDialog.showModal();
+
+  try {
+    const entries = await invoke<ArchiveEntry[]>("preview_archive", {
+      inputPath: file.path
+    });
+    archivePreviewSummary.textContent = `${entries.length} entr${entries.length === 1 ? "y" : "ies"}`;
+    archivePreviewList.innerHTML = entries.length
+      ? entries.map((entry) => `
+          <div class="archive-entry">
+            <span class="archive-entry-name">${escapeHTML(entry.name)}${entry.isDirectory ? "/" : ""}</span>
+            <span>${entry.isDirectory ? "Folder" : formatByteSize(entry.size)}</span>
+          </div>
+        `).join("")
+      : '<div class="empty-state"><p>This archive is empty.</p></div>';
+  } catch (error) {
+    archivePreviewSummary.textContent = `Could not preview archive: ${String(error)}`;
+    console.error("Could not preview archive:", error);
+  }
+}
+
 // Handle conversion & document tools
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const selectedOutputFormat = outputFormatSelect.value;
+  const isArchiveCreate =
+    selectedOutputFormat === "archive-zip" || selectedOutputFormat === "archive-tar";
+  const isArchiveExtract = selectedOutputFormat === "archive-extract";
+  const isArchivePreview = selectedOutputFormat === "archive-preview";
+
+  if (isArchiveCreate || isArchiveExtract || isArchivePreview) {
+    const filesWithPaths = selectedFiles.filter(
+      (file): file is SelectedFile & { path: string } =>
+        typeof file.path === "string" && file.path.length > 0
+    );
+    if (filesWithPaths.length === 0) {
+      alert("Please add files using Browse Files or drag and drop.");
+      return;
+    }
+
+    if (isArchiveCreate) {
+      const inputs = filesWithPaths.map((file) => file.path);
+      filesWithPaths.forEach((file) => updateFileStatus(file.id, "converting"));
+      updateQueue();
+      try {
+        const format = selectedOutputFormat === "archive-zip" ? "zip" : "tar";
+        const outputPath = await invoke<string>("create_archive", {
+          inputPaths: inputs,
+          archiveFormat: format
+        });
+        filesWithPaths.forEach((file) => updateFileStatus(file.id, "completed", outputPath));
+        addToHistory({
+          fileName: `${filesWithPaths.length} file(s)`,
+          outputFormat: format,
+          outputPath
+        });
+        alert(`${format.toUpperCase()} archive created:\n${outputPath}`);
+      } catch (error) {
+        filesWithPaths.forEach((file) => updateFileStatus(file.id, "failed", null, String(error)));
+        alert(`Could not create archive: ${String(error)}`);
+      }
+      updateQueue();
+      return;
+    }
+
+    const supportedArchives = filesWithPaths.filter((file) =>
+      /\.(zip|tar)$/i.test(file.name)
+    );
+    if (supportedArchives.length === 0) {
+      alert("Select at least one ZIP or TAR archive.");
+      return;
+    }
+
+    if (isArchivePreview) {
+      if (supportedArchives.length !== 1) {
+        alert("Select exactly one ZIP or TAR archive to preview.");
+        return;
+      }
+      await previewArchive(supportedArchives[0]);
+      return;
+    }
+
+    for (const file of supportedArchives) {
+      updateFileStatus(file.id, "converting");
+    }
+    updateQueue();
+    const summaries: string[] = [];
+    for (const file of supportedArchives) {
+      try {
+        const outputPath = await invoke<string>("extract_archive", {
+          inputPath: file.path
+        });
+        updateFileStatus(file.id, "completed", outputPath);
+        const format = file.name.toLowerCase().endsWith(".zip") ? "zip" : "tar";
+        addToHistory({
+          fileName: file.name,
+          outputFormat: format,
+          outputPath
+        });
+        summaries.push(`${file.name}: extracted to ${outputPath}`);
+      } catch (error) {
+        updateFileStatus(file.id, "failed", null, String(error));
+        summaries.push(`${file.name}: Failed — ${String(error)}`);
+      }
+      updateQueue();
+    }
+    alert(`Archive extraction finished:\n\n${summaries.join("\n\n")}`);
+    return;
+  }
+
   const isCombinedPdf = selectedOutputFormat === "pdf-combined";
   const isOptimizePdf = selectedOutputFormat === "pdf-optimize";
   const outputFormat = isCombinedPdf ? "pdf" : selectedOutputFormat;

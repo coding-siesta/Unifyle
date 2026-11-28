@@ -1,3 +1,4 @@
+mod archive;
 mod text_web;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -1322,6 +1323,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             is_heic_supported,
+            archive::create_archive,
+            archive::extract_archive,
+            archive::preview_archive,
             convert_image,
             convert_pdf_to_images,
             optimize_pdf,
