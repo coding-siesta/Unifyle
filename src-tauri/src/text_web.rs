@@ -99,10 +99,7 @@ fn convert_text_or_web_sync(
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let out_ext = output_format
-        .trim()
-        .trim_start_matches('.')
-        .to_lowercase();
+    let out_ext = output_format.trim().trim_start_matches('.').to_lowercase();
 
     let parent = input.parent().unwrap_or_else(|| Path::new(""));
     let raw_stem = input
@@ -219,6 +216,16 @@ fn convert_text_or_web_sync(
 
         // 4.5 — DOCX -> PDF
         ("docx", "pdf") => {
+            if let Some(pdf_bytes) = try_convert_with_office(&input, "pdf") {
+                let out_path = write_bytes_unique(parent, &stem, "pdf", &pdf_bytes)?;
+                return Ok(TextWebConvertResult {
+                    output_path: out_path.to_string_lossy().into_owned(),
+                    warning: Some(
+                        "Converted DOCX with LibreOffice for improved layout fidelity.".to_string(),
+                    ),
+                });
+            }
+
             let blocks = extract_docx_blocks(&input)?;
             let pdf_bytes = render_blocks_to_pdf(&blocks, raw_stem);
             let out_path = write_bytes_unique(parent, &stem, "pdf", &pdf_bytes)?;
@@ -533,6 +540,61 @@ fn try_render_html_with_headless_browser(html_content: &str) -> Option<Vec<u8>> 
     rendered
 }
 
+fn try_convert_with_office(input: &Path, target_format: &str) -> Option<Vec<u8>> {
+    let office = ["libreoffice", "soffice"].into_iter().find_map(|name| {
+        Command::new(name)
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|output| output.status.success().then_some(name))
+    })?;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "unifyle_office_{}_{}_{}",
+        std::process::id(),
+        target_format,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis()
+    ));
+    std::fs::create_dir_all(&temp_dir).ok()?;
+
+    let profile_dir = temp_dir.join("profile");
+    let profile_arg = format!(
+        "-env:UserInstallation=file://{}",
+        profile_dir.to_string_lossy()
+    );
+    let input_str = input.to_string_lossy();
+    let status = Command::new(office)
+        .args([
+            "--headless",
+            "--nologo",
+            "--nolockcheck",
+            "--nodefault",
+            "--nofirststartwizard",
+            &profile_arg,
+            "--convert-to",
+            target_format,
+            "--outdir",
+            temp_dir.to_string_lossy().as_ref(),
+            input_str.as_ref(),
+        ])
+        .output();
+
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("converted");
+    let output_path = temp_dir.join(format!("{}.{}", stem, target_format));
+    let bytes = match status {
+        Ok(output) if output.status.success() => std::fs::read(&output_path).ok(),
+        _ => None,
+    };
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    bytes
+}
+
 // ============================================================================
 // DOCX PARSING & GENERATION (4.4 + 4.5)
 // ============================================================================
@@ -556,12 +618,20 @@ fn extract_docx_blocks(docx_path: &Path) -> Result<Vec<TextBlock>, String> {
     let mut current_para = String::new();
     let mut in_text = false;
     let mut heading_level = 0u8;
+    let mut in_table = false;
+    let mut table_row = false;
 
     loop {
         match reader.read_event() {
             Ok(XmlEvent::Start(ref e)) => {
                 let local_name = e.local_name();
                 match local_name.as_ref() {
+                    b"tbl" => {
+                        in_table = true;
+                    }
+                    b"tr" if in_table => {
+                        table_row = true;
+                    }
                     b"p" => {
                         current_para.clear();
                         heading_level = 0;
@@ -636,6 +706,25 @@ fn extract_docx_blocks(docx_path: &Path) -> Result<Vec<TextBlock>, String> {
                             blocks.push(TextBlock::plain(current_para.clone()));
                         }
                     }
+                    b"tc" if in_table => {
+                        if let Some(last) = blocks.last_mut() {
+                            if !last.text.ends_with('\t') {
+                                last.text.push('\t');
+                            }
+                        }
+                    }
+                    b"tr" if table_row => {
+                        table_row = false;
+                        if let Some(last) = blocks.last_mut() {
+                            if !last.text.ends_with('\n') {
+                                last.text.push('\n');
+                            }
+                        }
+                    }
+                    b"tbl" => {
+                        in_table = false;
+                        table_row = false;
+                    }
                     _ => {}
                 }
             }
@@ -679,9 +768,7 @@ fn build_docx_from_blocks(blocks: &[TextBlock]) -> Result<Vec<u8>, String> {
             };
             run = run.bold().size(size_half_pts);
         } else if block.is_code {
-            run = run
-                .fonts(RunFonts::new().ascii("Courier New"))
-                .size(20);
+            run = run.fonts(RunFonts::new().ascii("Courier New")).size(20);
         } else {
             run = run.size(22);
         }
@@ -708,7 +795,9 @@ fn extract_pdf_blocks_for_docx(pdf_path: &Path) -> Result<(Vec<TextBlock>, usize
         .map_err(|e| format!("Could not load PDF '{}': {}", pdf_path.display(), e))?;
 
     if doc.is_encrypted() {
-        return Err("Encrypted or password-protected PDFs cannot be converted to DOCX.".to_string());
+        return Err(
+            "Encrypted or password-protected PDFs cannot be converted to DOCX.".to_string(),
+        );
     }
 
     let pages = doc.get_pages();
@@ -731,7 +820,7 @@ fn extract_pdf_blocks_for_docx(pdf_path: &Path) -> Result<(Vec<TextBlock>, usize
     for (idx, (page_num, _)) in pages.iter().enumerate() {
         let extracted = doc.extract_text(&[*page_num]).unwrap_or_default();
 
-  if extracted.trim().is_empty() {
+        if extracted.trim().is_empty() {
             // Image-only / scanned page: render via hayro and embed directly into DOCX
             if let Some(ref h_pdf) = hayro_pdf {
                 if let Ok((png_bytes, w, h)) =
@@ -795,18 +884,41 @@ fn render_hayro_page_to_png(
 fn structure_extracted_pdf_text(raw_text: &str) -> Vec<TextBlock> {
     let mut blocks = Vec::new();
     let mut paragraph_buf = String::new();
+    let mut bullet_buf = String::new();
+    let mut pending_numbered_heading = false;
+    let mut numbered_heading_words = 0usize;
 
     for raw_line in raw_text.lines() {
-        let line = raw_line.trim();
+        let line = normalize_pdf_line(raw_line);
 
         if line.is_empty() {
-            if !paragraph_buf.is_empty() {
-                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
-            }
+            // Lopdf commonly emits a blank line between every word in generated PDFs.
+            // Ignoring extraction-only blanks lets the text be reconstructed by sentence.
             continue;
         }
 
-        if let Some(level) = detect_heading_level(line) {
+        if is_bullet_marker(&line) {
+            if !paragraph_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            }
+            if !bullet_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut bullet_buf)));
+            }
+            bullet_buf.push_str("• ");
+            continue;
+        }
+
+        if is_standalone_number(&line) {
+            if !paragraph_buf.is_empty() {
+                blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            }
+            pending_numbered_heading = true;
+            numbered_heading_words = 0;
+            paragraph_buf.push_str(&line);
+            continue;
+        }
+
+        if let Some(level) = detect_heading_level(&line) {
             if !paragraph_buf.is_empty() {
                 blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
             }
@@ -814,7 +926,7 @@ fn structure_extracted_pdf_text(raw_text: &str) -> Vec<TextBlock> {
             continue;
         }
 
-        if is_list_or_bullet_line(line) {
+        if is_list_or_bullet_line(&line) {
             if !paragraph_buf.is_empty() {
                 blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
             }
@@ -822,27 +934,89 @@ fn structure_extracted_pdf_text(raw_text: &str) -> Vec<TextBlock> {
             continue;
         }
 
-        if paragraph_buf.is_empty() {
-            paragraph_buf.push_str(line);
+        if !bullet_buf.is_empty() {
+            append_pdf_word(&mut bullet_buf, &line);
+        } else if pending_numbered_heading {
+            append_pdf_word(&mut paragraph_buf, &line);
+            numbered_heading_words += 1;
+            if numbered_heading_words >= 2 {
+                let heading = std::mem::take(&mut paragraph_buf);
+                blocks.push(TextBlock::heading(heading, 2));
+                pending_numbered_heading = false;
+                numbered_heading_words = 0;
+            }
+        } else if paragraph_buf.is_empty() {
+            paragraph_buf.push_str(&line);
         } else if paragraph_buf.ends_with('-') {
             paragraph_buf.pop();
-            paragraph_buf.push_str(line);
+            paragraph_buf.push_str(&line);
         } else {
             paragraph_buf.push(' ');
-            paragraph_buf.push_str(line);
-        }
-
-        // Flush paragraph on sentence-ending punctuation when line is noticeably shorter than typical column width
-        if line.len() < 58 && matches!(line.chars().last(), Some('.' | '!' | '?' | ':')) {
-            blocks.push(TextBlock::plain(std::mem::take(&mut paragraph_buf)));
+            paragraph_buf.push_str(&line);
         }
     }
 
+    if !bullet_buf.is_empty() {
+        blocks.push(TextBlock::plain(bullet_buf));
+    }
     if !paragraph_buf.is_empty() {
         blocks.push(TextBlock::plain(paragraph_buf));
     }
 
     blocks
+}
+
+fn append_pdf_word(buffer: &mut String, line: &str) {
+    if !buffer.is_empty() && !buffer.ends_with(' ') {
+        buffer.push(' ');
+    }
+    buffer.push_str(line);
+}
+
+fn is_bullet_marker(line: &str) -> bool {
+    matches!(line, "•" | "▪" | "➢")
+}
+
+fn is_standalone_number(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.ends_with('.') {
+        return false;
+    }
+    trimmed
+        .trim_end_matches('.')
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.')
+        && trimmed.len() <= 6
+}
+
+fn normalize_pdf_line(line: &str) -> String {
+    let mut normalized = String::new();
+    let mut previous_was_space = false;
+
+    for ch in line.trim_start().chars() {
+        if ch.is_whitespace() {
+            if !previous_was_space {
+                normalized.push(' ');
+            }
+            previous_was_space = true;
+        } else if ch.is_control() {
+            continue;
+        } else {
+            let replacement = match ch {
+                '\u{00a0}' => ' ',
+                '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' => '-',
+                '\u{2022}' => '-',
+                '\u{2018}' | '\u{2019}' => '\'',
+                '\u{201c}' | '\u{201d}' => '"',
+                '\u{2026}' => '.',
+                other => other,
+            };
+            normalized.push(replacement);
+            previous_was_space = false;
+        }
+    }
+
+    normalized.trim_end().to_string()
 }
 
 fn detect_heading_level(line: &str) -> Option<u8> {
@@ -857,6 +1031,17 @@ fn detect_heading_level(line: &str) -> Option<u8> {
     let letters: Vec<char> = line.chars().filter(|c| c.is_alphabetic()).collect();
     if letters.len() < 3 {
         return None;
+    }
+
+    if matches!(
+        line,
+        "Introduction" | "Conclusion" | "Summary" | "References" | "Appendix" | "Acknowledgements"
+    ) {
+        return Some(2);
+    }
+
+    if line.contains('-') && !line.contains(' ') {
+        return Some(2);
     }
 
     // ALL-CAPS standalone short line -> Heading 1
@@ -898,10 +1083,23 @@ fn is_list_or_bullet_line(line: &str) -> bool {
         || trimmed.starts_with("* ")
         || trimmed.starts_with("▪ ")
         || trimmed.starts_with("➢ ")
+        || {
+            let mut chars = trimmed.chars();
+            let mut has_digit = false;
+            for ch in chars.by_ref() {
+                if ch.is_ascii_digit() {
+                    has_digit = true;
+                } else if ch == '.' || ch == ')' {
+                    break;
+                } else {
+                    break;
+                }
+            }
+            has_digit && chars.next().map(|ch| ch.is_whitespace()).unwrap_or(false)
+        }
 }
 
 // PURE-RUST TEXT/BLOCK TO PDF TYPESETTER (printpdf)
-
 
 fn render_blocks_to_pdf(blocks: &[TextBlock], title: &str) -> Vec<u8> {
     let mut doc = PdfDocument::new(title);
@@ -1079,5 +1277,124 @@ fn write_bytes_unique(
                 return Err(format!("Could not create '{}': {}", output.display(), e));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_text_normalizes_unicode_and_keeps_hyphenated_words() {
+        let blocks = structure_extracted_pdf_text(
+            "Project\u{2014}Overview\n\nThis is a hyphen-\nated sentence.",
+        );
+
+        assert!(blocks.iter().any(|block| block.text == "Project-Overview"));
+        assert!(
+            blocks
+                .iter()
+                .any(|block| block.text == "This is a hyphenated sentence.")
+        );
+    }
+
+    #[test]
+    fn pdf_text_preserves_numbered_and_bullet_items() {
+        let blocks = structure_extracted_pdf_text("1. First item\n- Second item\n* Third item");
+
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].text, "1. First item");
+        assert_eq!(blocks[1].text, "- Second item");
+        assert_eq!(blocks[2].text, "* Third item");
+    }
+
+    #[test]
+    fn pdf_text_does_not_split_short_sentences_into_separate_paragraphs() {
+        let blocks = structure_extracted_pdf_text("This is the first line.\nThis continues it.");
+
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].text, "This is the first line. This continues it.");
+    }
+
+    #[test]
+    fn pdf_word_lines_with_blank_separators_form_readable_paragraphs() {
+        let blocks = structure_extracted_pdf_text(
+            "West\n\nLondon\n\nCollege\n\nis\n\ncommitted\n\nto\n\nproviding\n\na\n\nsafe\n\nenvironment.",
+        );
+
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(
+            blocks[0].text,
+            "West London College is committed to providing a safe environment."
+        );
+    }
+
+    #[test]
+    fn converts_sample_pdf_to_readable_docx() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("unifyle_pdf_docx_test_{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let pdf_path = temp_dir.join("sample.pdf");
+        let page = PdfPage::new(
+            Mm(210.0),
+            Mm(297.0),
+            vec![
+                Op::StartTextSection,
+                Op::SetFont {
+                    font: PdfFontHandle::Builtin(BuiltinFont::Helvetica),
+                    size: Pt(12.0),
+                },
+                Op::SetTextCursor {
+                    pos: printpdf::Point {
+                        x: Mm(20.0).into(),
+                        y: Mm(270.0).into(),
+                    },
+                },
+                Op::ShowText {
+                    items: vec![TextItem::Text("Sample PDF heading".to_string())],
+                },
+                Op::EndTextSection,
+                Op::StartTextSection,
+                Op::SetFont {
+                    font: PdfFontHandle::Builtin(BuiltinFont::Helvetica),
+                    size: Pt(12.0),
+                },
+                Op::SetTextCursor {
+                    pos: printpdf::Point {
+                        x: Mm(20.0).into(),
+                        y: Mm(250.0).into(),
+                    },
+                },
+                Op::ShowText {
+                    items: vec![TextItem::Text("Sample paragraph content.".to_string())],
+                },
+                Op::EndTextSection,
+            ],
+        );
+        let pdf_bytes = PdfDocument::new("Sample")
+            .with_pages(vec![page])
+            .save(&PdfSaveOptions::default(), &mut Vec::new());
+        std::fs::write(&pdf_path, pdf_bytes).unwrap();
+
+        let result = convert_text_or_web_sync(pdf_path.to_str().unwrap(), "docx").unwrap();
+        let docx_path = PathBuf::from(&result.output_path);
+        let file = File::open(&docx_path).unwrap();
+        let mut archive = ZipArchive::new(BufReader::new(file)).unwrap();
+        let mut document_xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document_xml)
+            .unwrap();
+
+        assert!(document_xml.contains("Sample PDF heading"));
+        assert!(document_xml.contains("Sample paragraph content."));
+        eprintln!(
+            "Conversion result: {}; warning: {:?}",
+            docx_path.display(),
+            result.warning
+        );
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
     }
 }
