@@ -546,6 +546,116 @@ button {
   max-width: 420px;
 }
 
+.file-progress-track {
+  height: 3px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--border-card);
+}
+
+.file-progress-track > span {
+  display: block;
+  width: 0;
+  max-width: none;
+  height: 100%;
+  background: var(--accent);
+}
+
+.file-progress-track.queued > span {
+  width: 12%;
+  opacity: 0.55;
+}
+
+.file-progress-track.converting > span {
+  width: 36%;
+  animation: file-progress-indeterminate 1.25s ease-in-out infinite;
+}
+
+.file-progress-track.completed > span {
+  width: 100%;
+  background: #22c55e;
+}
+
+@keyframes file-progress-indeterminate {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-progress-track.converting > span {
+    animation: none;
+    width: 36%;
+  }
+}
+
+.queue-activity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 0 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.queue-activity-spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border: 2px solid var(--border-input);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: queue-activity-spin 0.8s linear infinite;
+}
+
+.queue-activity-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.queue-activity-copy strong,
+.queue-activity-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-activity-copy strong {
+  color: var(--text-strong);
+  font-size: 11px;
+}
+
+.queue-activity-copy span,
+.queue-activity-count {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.queue-activity-count {
+  flex: 0 0 auto;
+}
+
+@keyframes queue-activity-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-activity-spinner {
+    animation: none;
+  }
+}
+
 .file-status {
   font-size: 11px;
   font-weight: 600;
@@ -556,6 +666,11 @@ button {
 }
 
 .file-status.ready {
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.file-status.queued {
   color: var(--text-secondary);
   background: var(--bg-subtle);
 }
@@ -717,7 +832,7 @@ button {
 
 .output-format-categories {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 

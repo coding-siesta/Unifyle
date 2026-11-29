@@ -1,6 +1,7 @@
 mod archive;
 mod audio;
 mod text_web;
+mod video;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{DynamicImage, GrayImage, ImageFormat, RgbImage, RgbaImage};
@@ -1354,6 +1355,8 @@ pub fn run() {
             is_heic_supported,
             audio::is_ffmpeg_available,
             audio::convert_audio,
+            video::convert_video,
+            video::extract_audio_from_video,
             archive::create_archive,
             archive::extract_archive,
             archive::preview_archive,

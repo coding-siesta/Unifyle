@@ -27,6 +27,7 @@ export function addBrowserFiles(files: File[]): void {
       name: file.name,
       size: file.size,
       status: "ready",
+      progressHint: null,
       outputPath: null,
       error: null
     });
@@ -52,6 +53,7 @@ export function addDroppedPaths(paths: string[]): void {
       name,
       size: 0,
       status: "ready",
+      progressHint: null,
       outputPath: null,
       error: null
     });
@@ -63,11 +65,12 @@ export function updateFileStatus(
   id: number,
   status: ConversionStatus,
   outputPath: string | null = null,
-  error: string | null = null
+  error: string | null = null,
+  progressHint: string | null = null
 ): void {
   selectedFiles = selectedFiles.map((file) =>
     file.id === id
-      ? { ...file, status, outputPath, error }
+      ? { ...file, status, outputPath, error, progressHint }
       : file
   );
 }

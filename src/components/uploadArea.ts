@@ -23,7 +23,8 @@ export function setupUploadArea(
               "png", "jpg", "jpeg", "webp", "avif", "heic", "heif",
               "bmp", "gif", "tiff", "tif", "ico",
               "pdf", "docx", "md", "markdown", "html", "htm", "txt",
-              "zip", "tar", "mp3", "wav", "flac", "aac", "ogg"
+              "zip", "tar", "mp3", "wav", "flac", "aac", "ogg",
+              "mp4", "mkv", "mov", "avi", "webm"
             ]
           },
           {
@@ -37,6 +38,10 @@ export function setupUploadArea(
           {
             name: "Audio",
             extensions: ["mp3", "wav", "flac", "aac", "ogg"]
+          },
+          {
+            name: "Video",
+            extensions: ["mp4", "mkv", "mov", "avi", "webm"]
           }
         ]
       });

@@ -96,6 +96,7 @@ export function setupOutputFormatMenu(
       "PDF tools": "PDF",
       "Document & web conversion": "Documents & web",
       "Audio conversion": "Audio",
+      "Video conversion": "Video",
       "Archive tools": "Archives"
     };
 
