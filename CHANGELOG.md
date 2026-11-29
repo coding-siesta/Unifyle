@@ -1,5 +1,21 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 7) — Nov 29, 2026
+**Version:** v0.1.7+2 (display version: v0.1.7.2)
+**Branch:** `matt-v2`
+
+- **Audio Conversion:** Added MP3, WAV, FLAC, AAC, and OGG conversion with bitrate selection for lossy formats. Audio conversion requires FFmpeg installed and available on `PATH`.
+- **Audio Dependency Guidance:** Unifyle now checks for FFmpeg at startup and explains how to enable audio conversion when it is missing.
+- **JPEG Performance:** Switched image, PDF page, and PDF optimization JPEG encoding to a SIMD-enabled encoder while retaining existing quality and chroma-sampling settings. Rust 1.87 or later is now required.
+- **Archive Tools:** Added ZIP and TAR creation, archive preview, and extraction.
+- **File Selection:** Expanded the native file picker to include supported image, document, archive, and audio formats.
+- **Frontend Refactoring:** Extracted History rendering and interactions into `src/components/historyView.ts` and the output-format picker into `src/components/outputFormatMenu.ts`; `src/main.ts` now delegates to these components.
+- **Performance Profiling:** Measured synthetic image and PDF workloads to identify JPEG encoding as the main image-conversion bottleneck. In a 4096×3072 synthetic image benchmark, the new encoder was about 2.16× faster, with output size changing by about 0.15%; a ten-page PDF encoder-only benchmark was about 1.69× faster. These are encoder-focused synthetic benchmarks, not end-to-end application speedups.
+- **JPEG Coverage:** Added checks for decodable JPEG output, JPEG dimension limits, and PDF optimization of an embedded image through the new encoder.
+- **Updated Files:** Updated `README.md`, `package.json` / `package-lock.json`, `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/src/audio.rs`, `src-tauri/src/lib.rs`, and `src/main.ts` for version alignment, Rust 1.87, FFmpeg detection, JPEG encoding, tests, and frontend integration.
+- **Validation:** All 18 Rust tests passed; Rust formatting and `git diff --check` passed. The frontend production build passed after the component extractions.
+- **Follow-up:** Clean-install verification and FFmpeg-backed audio integration testing remain outstanding; the exact LTO-enabled release configuration has not been revalidated.
+
 ## Unifyle Dev Update (Part 4.1) — Nov 25, 2026
 **Version:** v0.1.4.1
 **Branch:** `feature/pdf-conversion`
@@ -55,7 +71,7 @@ Expand image conversion support with BMP, GIF, TIFF, and ICO input and output fo
 
 - **Testing:** Verified queue management, duplicate detection, conversion confirmation, unique output filenames, History search, format filtering, individual deletion, and Clear History. Production builds passed.
 
-**Up next**
+**Follow-up**
 
-- **PDF Conversion:** Begin implementing image-to-PDF conversion.
-- **Testing:** Verify PDF generation, output locations, and error handling.
+- **PDF Conversion:** Added image-to-PDF conversion, combined PDFs, configurable page settings, and preview-before-save.
+- **Testing:** Continue validating supported conversions, output locations, and error handling.

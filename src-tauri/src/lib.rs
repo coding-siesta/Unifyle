@@ -3,8 +3,8 @@ mod audio;
 mod text_web;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GrayImage, ImageFormat, RgbImage, RgbaImage};
+use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use lopdf::{Document as LopdfDocument, Object, Stream};
 use printpdf::{Mm, Op, PdfDocument, PdfPage, PdfSaveOptions, Pt, RawImage, XObjectTransform};
 use rayon::prelude::*;
@@ -49,6 +49,47 @@ fn decode_any_image(path: &Path) -> Result<DynamicImage, String> {
     }
 
     image::open(path).map_err(|err| format!("Could not decode image '{}': {}", path.display(), err))
+}
+
+fn jpeg_dimensions(image: &RgbImage) -> Result<(u16, u16), String> {
+    let width = u16::try_from(image.width()).map_err(|_| {
+        format!(
+            "JPEG width {} exceeds the maximum of {} pixels.",
+            image.width(),
+            u16::MAX
+        )
+    })?;
+    let height = u16::try_from(image.height()).map_err(|_| {
+        format!(
+            "JPEG height {} exceeds the maximum of {} pixels.",
+            image.height(),
+            u16::MAX
+        )
+    })?;
+    Ok((width, height))
+}
+
+fn encode_rgb_as_jpeg<W: Write>(image: &RgbImage, writer: W, quality: u8) -> Result<(), String> {
+    let (width, height) = jpeg_dimensions(image)?;
+    let mut encoder = JpegEncoder::new(writer, quality);
+    encoder.set_sampling_factor(SamplingFactor::F_1_1);
+    encoder
+        .encode(image.as_raw(), width, height, JpegColorType::Rgb)
+        .map_err(|err| err.to_string())
+}
+
+fn save_rgb_as_jpeg(image: &RgbImage, output: &Path, quality: u8) -> Result<(), String> {
+    jpeg_dimensions(image)
+        .map_err(|err| format!("Could not encode JPEG '{}': {}", output.display(), err))?;
+    let file = File::create(output)
+        .map_err(|err| format!("Could not create JPEG '{}': {}", output.display(), err))?;
+    let mut writer = BufWriter::with_capacity(64 * 1024, file);
+    encode_rgb_as_jpeg(image, &mut writer, quality)
+        .map_err(|err| format!("Could not encode JPEG '{}': {}", output.display(), err))?;
+    writer
+        .flush()
+        .map_err(|err| format!("Could not flush JPEG '{}': {}", output.display(), err))?;
+    Ok(())
 }
 
 #[cfg(feature = "heic")]
@@ -246,9 +287,7 @@ fn convert_image_sync(input_path: &str, output_format: &str) -> Result<String, S
             save_heic_image(&img, &output)?;
         }
         Some(ImageFormat::Jpeg) => {
-            img.to_rgb8()
-                .save_with_format(&output, ImageFormat::Jpeg)
-                .map_err(|err| format!("Could not save JPEG: {}", err))?;
+            save_rgb_as_jpeg(&img.to_rgb8(), &output, 75)?;
         }
         Some(ImageFormat::Ico) => {
             img.to_rgba8()
@@ -404,17 +443,7 @@ fn convert_pdf_to_images_sync(
                 if format.is_none() {
                     save_heic_image(&DynamicImage::ImageRgb8(rgb_img), &page_path)?;
                 } else {
-                    let file = File::create(&page_path).map_err(|e| {
-                        format!("Could not create file for page {}: {}", index + 1, e)
-                    })?;
-                    let mut writer = BufWriter::with_capacity(64 * 1024, file);
-                    let mut encoder = JpegEncoder::new_with_quality(&mut writer, 90);
-                    encoder.encode_image(&rgb_img).map_err(|e| {
-                        format!("Could not encode JPEG for page {}: {}", index + 1, e)
-                    })?;
-                    writer.flush().map_err(|e| {
-                        format!("Could not flush page {} to disk: {}", index + 1, e)
-                    })?;
+                    save_rgb_as_jpeg(&rgb_img, &page_path, 90)?;
                 }
             } else {
                 for px in rgba_bytes.chunks_exact_mut(4) {
@@ -588,8 +617,7 @@ fn optimize_pdf_sync(
 
             let rgb = img.to_rgb8();
             let mut jpeg_buf = Cursor::new(Vec::with_capacity(stream.content.len() / 2));
-            let mut encoder = JpegEncoder::new_with_quality(&mut jpeg_buf, jpeg_quality);
-            encoder.encode_image(&rgb).ok()?;
+            encode_rgb_as_jpeg(&rgb, &mut jpeg_buf, jpeg_quality).ok()?;
 
             let new_bytes = jpeg_buf.into_inner();
             if new_bytes.len() >= stream.content.len() {
@@ -1324,6 +1352,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             is_heic_supported,
+            audio::is_ffmpeg_available,
             audio::convert_audio,
             archive::create_archive,
             archive::extract_archive,
@@ -1340,4 +1369,109 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod jpeg_conversion_tests {
+    use super::*;
+
+    #[test]
+    fn image_and_pdf_jpeg_outputs_are_decodable() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "unifyle_jpeg_conversion_test_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let image_path = temp_dir.join("sample.png");
+        RgbImage::from_fn(24, 16, |x, y| {
+            image::Rgb([(x * 7) as u8, (y * 11) as u8, ((x + y) * 5) as u8])
+        })
+        .save(&image_path)
+        .unwrap();
+        let image_output = convert_image_sync(image_path.to_str().unwrap(), "jpg").unwrap();
+        let converted_image = image::open(&image_output).unwrap();
+        assert_eq!(
+            (converted_image.width(), converted_image.height()),
+            (24, 16)
+        );
+
+        let pdf_path = temp_dir.join("sample.pdf");
+        let pdf_bytes = PdfDocument::new("JPEG conversion test")
+            .with_pages(vec![PdfPage::new(Mm(210.0), Mm(297.0), vec![])])
+            .save(&PdfSaveOptions::default(), &mut Vec::new());
+        std::fs::write(&pdf_path, pdf_bytes).unwrap();
+        let options = PdfToImagesOptions {
+            output_format: "jpg".to_string(),
+            dpi: 72,
+        };
+        let result = convert_pdf_to_images_sync(pdf_path.to_str().unwrap(), &options).unwrap();
+        assert_eq!(result.page_count, 1);
+        let converted_page = image::open(&result.saved_paths[0]).unwrap();
+        assert!(converted_page.width() > 0);
+        assert!(converted_page.height() > 0);
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_jpeg_dimensions_larger_than_format_limits() {
+        let image = RgbImage::new(u16::MAX as u32 + 1, 1);
+        let output = std::env::temp_dir().join(format!(
+            "unifyle_jpeg_dimension_limit_{}.jpg",
+            std::process::id()
+        ));
+
+        let error = save_rgb_as_jpeg(&image, &output, 75).unwrap_err();
+        assert!(error.contains("width"));
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn optimizes_embedded_pdf_images_with_jpeg_encoder() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "unifyle_pdf_jpeg_optimization_test_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let image = RgbImage::from_fn(256, 256, |x, y| {
+            let mut value = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+            value ^= value >> 16;
+            value = value.wrapping_mul(0x7FEB_352D);
+            image::Rgb([value as u8, (value >> 8) as u8, (value >> 16) as u8])
+        });
+        let mut png_bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image)
+            .write_to(&mut png_bytes, ImageFormat::Png)
+            .unwrap();
+
+        let mut warnings = Vec::new();
+        let raw_image = RawImage::decode_from_bytes(png_bytes.get_ref(), &mut warnings).unwrap();
+        let mut document = PdfDocument::new("JPEG optimization test");
+        let image_id = document.add_image(&raw_image);
+        let page = PdfPage::new(
+            Mm(210.0),
+            Mm(297.0),
+            vec![Op::UseXobject {
+                id: image_id,
+                transform: XObjectTransform::default(),
+            }],
+        );
+        let pdf_path = temp_dir.join("image.pdf");
+        let pdf_bytes = document
+            .with_pages(vec![page])
+            .save(&PdfSaveOptions::default(), &mut Vec::new());
+        std::fs::write(&pdf_path, pdf_bytes).unwrap();
+
+        let options = PdfOptimizeOptions {
+            preset: PdfOptimizationPreset::Light,
+            strip_metadata: false,
+        };
+        let result = optimize_pdf_sync(pdf_path.to_str().unwrap(), &options).unwrap();
+        assert_eq!(result.images_recompressed, 1);
+        assert!(result.optimized_bytes < result.original_bytes);
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
+    }
 }

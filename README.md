@@ -4,23 +4,26 @@
 
 Unifyle is a desktop application designed to make file conversion simple and convenient through a clean, user-friendly interface.
 
+**Current package version:** 0.1.7+2 (display version: 0.1.7.2)
+
 ## Features
 
 - **File Selection** – Browse and select files from your computer.
 - **Drag and Drop** – Easily add files by dragging them into the application.
-- **Image Conversion** – Convert images between PNG, JPG, and WEBP formats.
+- **Image Conversion** – Convert PNG, JPG, WEBP, AVIF, BMP, GIF, TIFF, and ICO images; HEIC/HEIF support is optional.
 - **Conversion Queue** – View selected files and their conversion status.
 - **Conversion History** – Navigate through the application's history section.
 - **Error Handling** – View conversion failures and their corresponding error messages.
 - **Archives** – Create ZIP and TAR files, preview archive contents, and extract ZIP/TAR files.
 - **Audio Conversion** – Convert MP3, WAV, FLAC, AAC, and OGG audio with selectable bitrate for lossy formats.
+- **Document Conversion** – Convert supported PDF, DOCX, Markdown, HTML, and TXT files.
 
 ## Supported Formats
 
 | Category | Formats | Status |
 |---|---|---|
-| Images | PNG, JPG, WEBP | Supported |
-| Documents | PDF, DOCX, TXT | Supported |
+| Images | PNG, JPG, WEBP, AVIF, BMP, GIF, TIFF, ICO | Supported; HEIC/HEIF requires optional support |
+| Documents | PDF, DOCX, Markdown, HTML, TXT | Supported conversion paths vary by format |
 | Archives | ZIP, TAR | Supported |
 | Audio | MP3, WAV, FLAC, AAC, OGG | Supported (requires FFmpeg) |
 
@@ -42,8 +45,8 @@ Unifyle is a desktop application designed to make file conversion simple and con
 Before running Unifyle, make sure you have installed:
 
 - [Node.js](https://nodejs.org/)
-- [Rust](https://www.rust-lang.org/tools/install)
-- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio conversion)
+- [Rust 1.87 or later](https://www.rust-lang.org/tools/install)
+- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio conversion; restart Unifyle after installing it)
 - [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (Windows)
 
 ### Installation
