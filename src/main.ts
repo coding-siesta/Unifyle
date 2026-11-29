@@ -53,7 +53,7 @@ app.innerHTML = `
             <option value="dark">Dark</option>
           </select>
         </div>
-        <div class="version">UNIFYLE DESKTOP <span>v0.1.7.2</span></div>
+        <div class="version">UNIFYLE DESKTOP <span>v.1.0.0</span></div>
       </div>
     </aside>
 
@@ -95,6 +95,15 @@ app.innerHTML = `
           <div class="section-heading">
             <h2>Conversion queue</h2>
             <span id="file-count">0 FILES</span>
+          </div>
+
+          <div id="queue-activity" class="queue-activity" role="status" aria-live="polite" hidden>
+            <span class="queue-activity-spinner" aria-hidden="true"></span>
+            <div class="queue-activity-copy">
+              <strong id="queue-activity-title"></strong>
+              <span id="queue-activity-hint"></span>
+            </div>
+            <span id="queue-activity-count" class="queue-activity-count"></span>
           </div>
 
           <div id="file-list" class="file-list">
@@ -620,7 +629,11 @@ const queueElements = {
   fileList,
   fileCount,
   convertButton,
-  clearQueueButton
+  clearQueueButton,
+  activity: document.querySelector<HTMLDivElement>("#queue-activity")!,
+  activityTitle: document.querySelector<HTMLElement>("#queue-activity-title")!,
+  activityHint: document.querySelector<HTMLElement>("#queue-activity-hint")!,
+  activityCount: document.querySelector<HTMLElement>("#queue-activity-count")!
 };
 
 const audioFormats = ["mp3", "wav", "flac", "aac", "ogg"];
@@ -767,6 +780,86 @@ function updateQueue(): void {
 
   renderFiles(queueElements, getSelectedFiles());
   updatePdfSettingsVisibility();
+}
+
+function getConversionHint(file: SelectedFile, targetFormat: string): string {
+  const inputExtension = file.name.split(".").pop()?.toLowerCase() ?? "file";
+
+  if (targetFormat === "video-extract-audio") {
+    const format = audioExtractFormat.value.toUpperCase();
+    const bitrate = ["wav", "flac"].includes(audioExtractFormat.value)
+      ? "lossless"
+      : `${audioBitrate.value} kbps`;
+    return `Extracting ${format} audio from video · ${bitrate}`;
+  }
+  if (videoFormats.includes(targetFormat)) {
+    const resolution =
+      videoResolution.value === "original"
+        ? "original resolution"
+        : `up to ${videoResolution.value}p`;
+    return `Converting video to ${targetFormat.toUpperCase()} · ${resolution} · ${videoQuality.value} quality`;
+  }
+  if (audioFormats.includes(targetFormat)) {
+    const quality = ["wav", "flac"].includes(targetFormat)
+      ? "lossless"
+      : `${audioBitrate.value} kbps`;
+    return `Converting audio to ${targetFormat.toUpperCase()} · ${quality}`;
+  }
+  if (targetFormat === "pdf-optimize") {
+    const preset = pdfOptPreset.selectedOptions[0]?.textContent?.trim() ?? "selected quality";
+    return `Optimizing PDF · ${preset}`;
+  }
+  if (targetFormat === "pdf-combined" || targetFormat === "pdf") {
+    return inputExtension === "pdf"
+      ? `Rendering PDF pages as ${outputFormatSelect.value.toUpperCase()} at ${pdfRenderDpi.value} DPI`
+      : targetFormat === "pdf-combined"
+        ? "Preparing combined PDF preview from images"
+        : "Preparing PDF preview from image";
+  }
+  if (
+    inputExtension === "pdf" &&
+    ["png", "jpg", "webp", "avif", "heic", "bmp", "tiff"].includes(targetFormat)
+  ) {
+    return `Rendering PDF pages as ${targetFormat.toUpperCase()} at ${pdfRenderDpi.value} DPI`;
+  }
+  if (targetFormat === "pdf-doc" || ["html", "docx", "txt"].includes(targetFormat)) {
+    const output = targetFormat === "pdf-doc" ? "PDF" : targetFormat.toUpperCase();
+    return `Converting ${inputExtension.toUpperCase()} document to ${output}`;
+  }
+  if (targetFormat.startsWith("archive-")) {
+    if (targetFormat === "archive-extract") {
+      return `Extracting ${inputExtension.toUpperCase()} archive contents`;
+    }
+    return targetFormat === "archive-zip" ? "Creating ZIP archive" : "Creating TAR archive";
+  }
+  return `Converting image to ${targetFormat.toUpperCase()}`;
+}
+
+function queueFilesForConversion(files: SelectedFile[], targetFormat: string): void {
+  files.forEach((file) =>
+    updateFileStatus(
+      file.id,
+      "queued",
+      null,
+      null,
+      getConversionHint(file, targetFormat)
+    )
+  );
+  updateQueue();
+}
+
+function startFileConversion(file: SelectedFile, targetFormat: string): void {
+  const progressHint =
+    getSelectedFiles().find((queuedFile) => queuedFile.id === file.id)?.progressHint ??
+    getConversionHint(file, targetFormat);
+  updateFileStatus(
+    file.id,
+    "converting",
+    null,
+    null,
+    progressHint
+  );
+  updateQueue();
 }
 
 async function checkFfmpegAvailability(): Promise<void> {
@@ -971,6 +1064,9 @@ async function openPdfPreview(
   combined: boolean,
   options: PdfOptions
 ): Promise<void> {
+  const previewFormat = combined ? "pdf-combined" : "pdf";
+  queueFilesForConversion(files, previewFormat);
+  files.forEach((file) => startFileConversion(file, previewFormat));
   pdfPreviewSummary.textContent = "Preparing PDF preview…";
   pdfPreviewSaveButton.disabled = true;
   pdfPreviewCancelButton.disabled = true;
@@ -1005,11 +1101,16 @@ async function openPdfPreview(
       : `Previewing ${preview.pageCount} page(s) across ${preview.outputCount} separate PDF(s).`;
     showPdfPreviewFailures(preview.failedInputs);
     pdfPreviewSaveButton.disabled = false;
+    files.forEach((file) => updateFileStatus(file.id, "ready"));
   } catch (error) {
     pdfPreviewSummary.textContent = `Could not prepare PDF preview: ${String(error)}`;
     console.error("Could not prepare PDF preview:", error);
+    files.forEach((file) =>
+      updateFileStatus(file.id, "failed", null, `Could not prepare PDF preview: ${String(error)}`)
+    );
   }
 
+  updateQueue();
   pdfPreviewCancelButton.disabled = false;
   pdfPreviewCloseButton.disabled = false;
 }
@@ -1035,6 +1136,13 @@ async function cancelPdfPreview(): Promise<void> {
 async function savePdfPreview(): Promise<void> {
   if (!activePdfPreview) return;
   const preview = activePdfPreview;
+  const saveHint = preview.combined
+    ? "Saving the combined PDF output"
+    : "Saving separate PDF outputs";
+  preview.files.forEach((file) =>
+    updateFileStatus(file.id, "converting", null, null, saveHint)
+  );
+  updateQueue();
   pdfPreviewSaveButton.disabled = true;
   pdfPreviewCancelButton.disabled = true;
   pdfPreviewCloseButton.disabled = true;
@@ -1051,6 +1159,8 @@ async function savePdfPreview(): Promise<void> {
     pdfPreviewSaveButton.disabled = false;
     pdfPreviewCancelButton.disabled = false;
     pdfPreviewCloseButton.disabled = false;
+    preview.files.forEach((file) => updateFileStatus(file.id, "ready"));
+    updateQueue();
     return;
   }
 
@@ -1238,10 +1348,18 @@ convertButton.addEventListener("click", async () => {
 
     if (isArchiveCreate) {
       const inputs = filesWithPaths.map((file) => file.path);
-      filesWithPaths.forEach((file) => updateFileStatus(file.id, "converting"));
+      const format = selectedOutputFormat === "archive-zip" ? "zip" : "tar";
+      filesWithPaths.forEach((file) =>
+        updateFileStatus(
+          file.id,
+          "converting",
+          null,
+          null,
+          `Creating ${format.toUpperCase()} archive from selected files`
+        )
+      );
       updateQueue();
       try {
-        const format = selectedOutputFormat === "archive-zip" ? "zip" : "tar";
         const outputPath = await invoke<string>("create_archive", {
           inputPaths: inputs,
           archiveFormat: format
@@ -1278,12 +1396,10 @@ convertButton.addEventListener("click", async () => {
       return;
     }
 
-    for (const file of supportedArchives) {
-      updateFileStatus(file.id, "converting");
-    }
-    updateQueue();
+    queueFilesForConversion(supportedArchives, selectedOutputFormat);
     const summaries: string[] = [];
     for (const file of supportedArchives) {
+      startFileConversion(file, selectedOutputFormat);
       try {
         const outputPath = await invoke<string>("extract_archive", {
           inputPath: file.path
@@ -1362,8 +1478,7 @@ convertButton.addEventListener("click", async () => {
       return;
     }
 
-    videoFiles.forEach((file) => updateFileStatus(file.id, "converting"));
-    updateQueue();
+    queueFilesForConversion(videoFiles, outputFormat);
 
     const extractingAudio = outputFormat === "video-extract-audio";
     const extractedFormat = audioExtractFormat.value;
@@ -1371,6 +1486,7 @@ convertButton.addEventListener("click", async () => {
     let failed = 0;
     const summaries: string[] = [];
     for (const file of videoFiles) {
+      startFileConversion(file, outputFormat);
       try {
         const outputPath = extractingAudio
           ? await invoke<string>("extract_audio_from_video", {
@@ -1415,13 +1531,13 @@ convertButton.addEventListener("click", async () => {
       return;
     }
 
-    audioFiles.forEach((file) => updateFileStatus(file.id, "converting"));
-    updateQueue();
+    queueFilesForConversion(audioFiles, outputFormat);
 
     let successful = 0;
     let failed = 0;
     const summaries: string[] = [];
     for (const file of audioFiles) {
+      startFileConversion(file, outputFormat);
       try {
         const outputPath = await invoke<string>("convert_audio", {
           inputPath: file.path,
@@ -1456,16 +1572,14 @@ convertButton.addEventListener("click", async () => {
     const targetExt =
       selectedOutputFormat === "pdf-doc" ? "pdf" : selectedOutputFormat;
 
-    for (const file of filesWithPaths) {
-      updateFileStatus(file.id, "converting");
-    }
-    updateQueue();
+    queueFilesForConversion(filesWithPaths, selectedOutputFormat);
 
     let successful = 0;
     let failed = 0;
     const summaries: string[] = [];
 
     for (const file of filesWithPaths) {
+      startFileConversion(file, selectedOutputFormat);
       try {
         const result = await invoke<TextWebConvertResult>("convert_text_or_web", {
           inputPath: file.path,
@@ -1508,16 +1622,14 @@ convertButton.addEventListener("click", async () => {
       return;
     }
 
-    for (const file of pdfFiles) {
-      updateFileStatus(file.id, "converting");
-    }
-    updateQueue();
+    queueFilesForConversion(pdfFiles, selectedOutputFormat);
 
     let successful = 0;
     let failed = 0;
     const summaries: string[] = [];
 
     for (const file of pdfFiles) {
+      startFileConversion(file, selectedOutputFormat);
       try {
         const result = await invoke<PdfOptimizeResult>("optimize_pdf", {
           inputPath: file.path,
@@ -1621,10 +1733,7 @@ convertButton.addEventListener("click", async () => {
   }
 
   // 5. Standard Image Conversion & PDF-to-Images Flow
-  for (const file of filesWithPaths) {
-    updateFileStatus(file.id, "converting");
-  }
-  updateQueue();
+  queueFilesForConversion(filesWithPaths, outputFormat);
 
   let successful = 0;
   let failed = 0;
@@ -1632,6 +1741,7 @@ convertButton.addEventListener("click", async () => {
   const errorMessages: string[] = [];
 
   for (const file of filesWithPaths) {
+    startFileConversion(file, outputFormat);
     try {
       if (file.name.toLowerCase().endsWith(".pdf")) {
         const result = await invoke<PdfToImagesResult>("convert_pdf_to_images", {

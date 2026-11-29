@@ -8,21 +8,51 @@ interface QueueElements {
   fileCount: HTMLSpanElement;
   convertButton: HTMLButtonElement;
   clearQueueButton: HTMLButtonElement;
+  activity: HTMLDivElement;
+  activityTitle: HTMLElement;
+  activityHint: HTMLElement;
+  activityCount: HTMLElement;
 }
 
 export function renderFiles(
   elements: QueueElements,
   selectedFiles: SelectedFile[]
 ): void {
-  const { fileList, fileCount, convertButton, clearQueueButton } = elements;
+  const {
+    fileList,
+    fileCount,
+    convertButton,
+    clearQueueButton,
+    activity,
+    activityTitle,
+    activityHint,
+    activityCount
+  } = elements;
   clearQueueButton.disabled =
   selectedFiles.length === 0 ||
-  selectedFiles.some((file) => file.status === "converting");
+  selectedFiles.some((file) => file.status === "converting" || file.status === "queued");
   fileCount.textContent = `${selectedFiles.length} FILES`;
+
+  const activeFiles = selectedFiles.filter((file) => file.status === "converting");
+  const queuedFiles = selectedFiles.filter((file) => file.status === "queued");
+  activity.hidden = activeFiles.length === 0 && queuedFiles.length === 0;
+  if (!activity.hidden) {
+    const activeFile = activeFiles[0];
+    activityTitle.textContent = activeFile
+      ? `Working on ${activeFile.name}`
+      : "Preparing conversion";
+    activityHint.textContent =
+      activeFile?.progressHint ??
+      queuedFiles[0]?.progressHint ??
+      "Waiting for the next file.";
+    activityCount.textContent = activeFiles.length
+      ? `${activeFiles.length} active${queuedFiles.length ? ` · ${queuedFiles.length} waiting` : ""}`
+      : `${queuedFiles.length} waiting`;
+  }
 
   convertButton.disabled =
     selectedFiles.length === 0 ||
-    selectedFiles.some((file) => file.status === "converting");
+    selectedFiles.some((file) => file.status === "converting" || file.status === "queued");
 
   if (selectedFiles.length === 0) {
     fileList.innerHTML = `
@@ -38,7 +68,8 @@ export function renderFiles(
   fileList.innerHTML = selectedFiles.map((file) => {
     const statusLabels = {
       ready: "Ready",
-      converting: "Converting...",
+      queued: "Queued",
+      converting: "Working...",
       completed: "Completed",
       failed: "Failed"
     };
@@ -56,6 +87,21 @@ export function renderFiles(
     if (file.status === "failed" && file.error) {
       extraInfo = escapeHTML(file.error);
     }
+    if ((file.status === "queued" || file.status === "converting") && file.progressHint) {
+      extraInfo = escapeHTML(file.progressHint);
+    }
+
+    const progressIndicator =
+      file.status === "queued" || file.status === "converting" || file.status === "completed"
+        ? `
+          <div
+            class="file-progress-track ${file.status}"
+            ${file.status === "converting"
+              ? `role="progressbar" aria-label="${escapeHTML(file.progressHint ?? "Processing file")}"`
+              : 'aria-hidden="true"'}
+          ><span></span></div>
+        `
+        : "";
 
     const revealButton =
       file.status === "completed" && file.outputPath
@@ -79,6 +125,7 @@ export function renderFiles(
         <div class="file-details">
           <strong>${escapeHTML(file.name)}</strong>
           <span title="${extraInfo}">${extraInfo}</span>
+          ${progressIndicator}
         </div>
 
         ${revealButton}
@@ -92,7 +139,7 @@ export function renderFiles(
           class="remove-button"
           data-id="${file.id}"
           title="Remove file"
-          ${file.status === "converting" ? "disabled" : ""}
+          ${file.status === "converting" || file.status === "queued" ? "disabled" : ""}
         >×</button>
       </div>
     `;
