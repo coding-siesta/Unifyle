@@ -1,21 +1,19 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import "./styles.css";
 
 import {
   addDroppedPaths,
   getSelectedFiles,
   updateFileStatus,
-  getConversionHistory,
   addToHistory,
-  clearHistory,
-  clearQueue,
-  removeHistoryItem
+  clearQueue
 } from "./services/fileService";
 
 import { initTheme, setTheme, type ThemeMode } from "./services/themeservice";
 import { renderFiles } from "./components/fileQueue";
+import { setupHistoryView } from "./components/historyView";
+import { setupOutputFormatMenu } from "./components/outputFormatMenu";
 import { setupUploadArea } from "./components/uploadArea";
 import { escapeHTML } from "./utils/formatters";
 import type { SelectedFile } from "./types/file";
@@ -165,6 +163,13 @@ app.innerHTML = `
                 </div>
               </div>
               <p id="output-format-hint" class="output-format-hint" aria-live="polite"></p>
+              <p
+                id="audio-dependency-notice"
+                class="output-format-hint"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></p>
             </div>
 
             <button class="primary-button" id="clear-queue-button" disabled>
@@ -464,6 +469,48 @@ if (themeSelect) {
   });
 }
 
+// Navigation & View Elements
+const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
+const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
+const converterView = document.querySelector<HTMLElement>("#converter-view")!;
+const historyView = document.querySelector<HTMLElement>("#history-view")!;
+const breadcrumb = document.querySelector<HTMLSpanElement>("#breadcrumb")!;
+const renderHistory = setupHistoryView({
+  historyList: document.querySelector<HTMLDivElement>("#history-list")!,
+  historySearch: document.querySelector<HTMLInputElement>("#history-search")!,
+  historyFormatFilter:
+    document.querySelector<HTMLSelectElement>("#history-format-filter")!,
+  clearHistoryButton:
+    document.querySelector<HTMLButtonElement>("#clear-history-button")!
+});
+
+// Converter Elements
+const browseButton = document.querySelector<HTMLButtonElement>("#browse-button")!;
+const uploadSection = document.querySelector<HTMLElement>(".upload-section")!;
+const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
+const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
+const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
+const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
+const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
+const outputFormatLabel =
+  document.querySelector<HTMLSpanElement>("#output-format-label")!;
+const outputFormatHint =
+  document.querySelector<HTMLParagraphElement>("#output-format-hint")!;
+const audioDependencyNotice =
+  document.querySelector<HTMLParagraphElement>("#audio-dependency-notice")!;
+const syncOutputFormatMenu = setupOutputFormatMenu({
+  select: outputFormatSelect,
+  trigger: document.querySelector<HTMLButtonElement>("#output-format-trigger")!,
+  current: document.querySelector<HTMLSpanElement>("#output-format-current")!,
+  dialog: document.querySelector<HTMLDialogElement>("#output-format-dialog")!,
+  categories: document.querySelector<HTMLDivElement>("#output-format-categories")!,
+  categoryTitle:
+    document.querySelector<HTMLHeadingElement>("#output-format-category-title")!,
+  options: document.querySelector<HTMLDivElement>("#output-format-options")!,
+  closeButton:
+    document.querySelector<HTMLButtonElement>("#output-format-dialog-close")!
+});
+
 // Disable HEIC output option automatically if libheif feature was not compiled in
 void invoke<boolean>("is_heic_supported")
   .then((supported) => {
@@ -478,40 +525,6 @@ void invoke<boolean>("is_heic_supported")
   .catch(() => {
     // Ignore if invoked before backend init
   });
-
-// Navigation & View Elements
-const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
-const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
-const converterView = document.querySelector<HTMLElement>("#converter-view")!;
-const historyView = document.querySelector<HTMLElement>("#history-view")!;
-const breadcrumb = document.querySelector<HTMLSpanElement>("#breadcrumb")!;
-const historyList = document.querySelector<HTMLDivElement>("#history-list")!;
-const clearHistoryButton = document.querySelector<HTMLButtonElement>("#clear-history-button")!;
-
-// Converter Elements
-const browseButton = document.querySelector<HTMLButtonElement>("#browse-button")!;
-const uploadSection = document.querySelector<HTMLElement>(".upload-section")!;
-const fileList = document.querySelector<HTMLDivElement>("#file-list")!;
-const fileCount = document.querySelector<HTMLSpanElement>("#file-count")!;
-const convertButton = document.querySelector<HTMLButtonElement>("#convert-button")!;
-const clearQueueButton = document.querySelector<HTMLButtonElement>("#clear-queue-button")!;
-const outputFormatSelect = document.querySelector<HTMLSelectElement>("#output-format")!;
-const outputFormatLabel =
-  document.querySelector<HTMLSpanElement>("#output-format-label")!;
-const outputFormatTrigger =
-  document.querySelector<HTMLButtonElement>("#output-format-trigger")!;
-const outputFormatCurrent =
-  document.querySelector<HTMLSpanElement>("#output-format-current")!;
-const outputFormatDialog =
-  document.querySelector<HTMLDialogElement>("#output-format-dialog")!;
-const outputFormatCategories =
-  document.querySelector<HTMLDivElement>("#output-format-categories")!;
-const outputFormatCategoryTitle =
-  document.querySelector<HTMLHeadingElement>("#output-format-category-title")!;
-const outputFormatOptions =
-  document.querySelector<HTMLDivElement>("#output-format-options")!;
-const outputFormatHint =
-  document.querySelector<HTMLParagraphElement>("#output-format-hint")!;
 
 // Image-to-PDF Settings Elements
 const pdfSettings = document.querySelector<HTMLElement>("#pdf-settings")!;
@@ -567,147 +580,6 @@ function isAudioFileName(name: string): boolean {
 function hasPdfFilesInQueue(): boolean {
   return getSelectedFiles().some((file) => file.name.toLowerCase().endsWith(".pdf"));
 }
-
-function getOutputFormatGroups(): HTMLOptGroupElement[] {
-  return Array.from(outputFormatSelect.children).filter(
-    (child): child is HTMLOptGroupElement => child instanceof HTMLOptGroupElement
-  );
-}
-
-function syncOutputFormatMenu(): void {
-  const selectedOption = outputFormatSelect.selectedOptions[0];
-  if (selectedOption) {
-    outputFormatCurrent.textContent = selectedOption.textContent?.trim() ?? "";
-  }
-
-  outputFormatOptions.querySelectorAll<HTMLButtonElement>("[data-format]").forEach((item) => {
-    const option = Array.from(outputFormatSelect.options).find(
-      (candidate) => candidate.value === item.dataset.format
-    );
-    const selected = item.dataset.format === outputFormatSelect.value;
-    if (option) item.textContent = option.textContent?.trim() ?? "";
-    item.disabled = option?.disabled ?? true;
-    item.setAttribute("aria-selected", String(selected));
-  });
-}
-
-function closeOutputFormatMenu(): void {
-  if (outputFormatDialog.open) outputFormatDialog.close();
-  outputFormatTrigger.setAttribute("aria-expanded", "false");
-}
-
-function renderOutputFormatGroup(group: HTMLOptGroupElement): void {
-  outputFormatCategoryTitle.textContent = group.label;
-  outputFormatCategories.querySelectorAll<HTMLButtonElement>("[data-category]").forEach((tab) => {
-    const active = tab.dataset.category === group.label;
-    tab.setAttribute("aria-selected", String(active));
-    tab.tabIndex = active ? 0 : -1;
-  });
-  outputFormatOptions.replaceChildren();
-
-  Array.from(group.children).forEach((optionElement) => {
-    if (!(optionElement instanceof HTMLOptionElement)) return;
-    const option = document.createElement("button");
-    option.type = "button";
-    option.className = "output-format-option";
-    option.setAttribute("role", "option");
-    option.dataset.format = optionElement.value;
-    option.textContent = optionElement.textContent?.trim() ?? "";
-    option.disabled = optionElement.disabled;
-    option.setAttribute("aria-selected", String(optionElement.selected));
-    option.addEventListener("click", () => {
-      outputFormatSelect.value = optionElement.value;
-      outputFormatSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      closeOutputFormatMenu();
-      outputFormatTrigger.focus();
-    });
-    outputFormatOptions.append(option);
-  });
-}
-
-function openOutputFormatMenu(): void {
-  const selectedOption = outputFormatSelect.selectedOptions[0];
-  const selectedGroup =
-    selectedOption?.parentElement instanceof HTMLOptGroupElement
-      ? selectedOption.parentElement
-      : getOutputFormatGroups()[0];
-  if (!selectedGroup) return;
-
-  renderOutputFormatGroup(selectedGroup);
-  outputFormatDialog.showModal();
-  outputFormatTrigger.setAttribute("aria-expanded", "true");
-  syncOutputFormatMenu();
-  outputFormatOptions.querySelector<HTMLButtonElement>(
-    '[aria-selected="true"]:not(:disabled)'
-  )?.focus();
-}
-
-function buildOutputFormatMenu(): void {
-  const groups = getOutputFormatGroups();
-  const categoryNames: Record<string, string> = {
-    "Image conversion": "Images",
-    "PDF tools": "PDF",
-    "Document & web conversion": "Documents & web",
-    "Audio conversion": "Audio",
-    "Archive tools": "Archives"
-  };
-
-  outputFormatCategories.replaceChildren();
-  groups.forEach((group) => {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "output-format-category";
-    tab.setAttribute("role", "tab");
-    tab.setAttribute("aria-controls", "output-format-options");
-    tab.dataset.category = group.label;
-    tab.textContent = categoryNames[group.label] ?? group.label;
-    tab.addEventListener("click", () => {
-      renderOutputFormatGroup(group);
-    });
-    outputFormatCategories.append(tab);
-  });
-
-  const selectedOption = outputFormatSelect.selectedOptions[0];
-  const selectedGroup =
-    selectedOption?.parentElement instanceof HTMLOptGroupElement
-      ? selectedOption.parentElement
-      : groups[0];
-  if (selectedGroup) renderOutputFormatGroup(selectedGroup);
-}
-
-buildOutputFormatMenu();
-outputFormatTrigger.addEventListener("click", openOutputFormatMenu);
-outputFormatTrigger.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    openOutputFormatMenu();
-  }
-});
-outputFormatCategories.addEventListener("keydown", (event) => {
-  const tabs = Array.from(
-    outputFormatCategories.querySelectorAll<HTMLButtonElement>("[role=tab]")
-  );
-  const currentIndex = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
-  let nextIndex: number | null = null;
-  if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
-  if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-  if (event.key === "Home") nextIndex = 0;
-  if (event.key === "End") nextIndex = tabs.length - 1;
-  if (nextIndex !== null && tabs.length > 0) {
-    event.preventDefault();
-    tabs[nextIndex].click();
-    tabs[nextIndex].focus();
-  }
-});
-outputFormatDialog.addEventListener("close", () => {
-  outputFormatTrigger.setAttribute("aria-expanded", "false");
-  outputFormatTrigger.focus();
-});
-document.querySelector<HTMLButtonElement>("#output-format-dialog-close")!
-  .addEventListener("click", closeOutputFormatMenu);
-outputFormatDialog.addEventListener("click", (event) => {
-  if (event.target === outputFormatDialog) closeOutputFormatMenu();
-});
 
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
@@ -801,144 +673,49 @@ function updateQueue(): void {
     option.disabled = disallowedForAudio || option.dataset.unsupported === "true";
   });
   if (outputFormatSelect.selectedOptions[0]?.disabled) {
-    outputFormatSelect.value = audioFormats[0];
+    const firstEnabledOption = Array.from(outputFormatSelect.options).find(
+      (option) => !option.disabled
+    );
+    if (firstEnabledOption) outputFormatSelect.value = firstEnabledOption.value;
   }
 
   renderFiles(queueElements, getSelectedFiles());
   updatePdfSettingsVisibility();
 }
 
-outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
-updatePdfSettingsVisibility();
-
-function renderHistory(): void {
-  const history = getConversionHistory();
-  const searchInput = document.querySelector<HTMLInputElement>("#history-search");
-  const searchTerm = searchInput?.value.trim().toLowerCase() || "";
-
-  const formatFilter = document.querySelector<HTMLSelectElement>(
-    "#history-format-filter"
-  );
-  const selectedFormat = formatFilter?.value || "all";
-
-  const filteredHistory = history.filter((item) => {
-    const matchesName = item.fileName.toLowerCase().includes(searchTerm);
-    const matchesFormat =
-      selectedFormat === "all" ||
-      item.outputFormat.toLowerCase() === selectedFormat;
-
-    return matchesName && matchesFormat;
-  });
-
-  if (history.length === 0) {
-    historyList.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon">◷</div>
-        <p>No conversion history yet</p>
-        <span>Completed conversions will appear here.</span>
-      </div>
-    `;
-    return;
-  }
-
-  if (filteredHistory.length === 0) {
-    historyList.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon">⌕</div>
-        <p>No matching conversions</p>
-        <span>Try searching for a different filename.</span>
-      </div>
-    `;
-    return;
-  }
-
-  historyList.innerHTML = filteredHistory
-    .map(
-      (item) => `
-        <div class="file-row" style="justify-content: space-between; padding: 14px 16px;">
-          <div class="file-details">
-            <strong>
-              ${escapeHTML(item.fileName)} →
-              <span style="text-transform: uppercase;">
-                ${escapeHTML(item.outputFormat)}
-              </span>
-            </strong>
-            <span>Saved to: ${escapeHTML(item.outputPath)}</span>
-            <span style="font-size: 0.75rem; opacity: 0.65;">
-              ${escapeHTML(item.timestamp)}
-            </span>
-          </div>
-
-          <div style="display: flex; gap: 8px;">
-            <button
-              type="button"
-              class="primary-button open-folder-btn"
-              data-path="${escapeHTML(item.outputPath)}"
-            >
-              Show in Folder
-            </button>
-
-            <button
-              type="button"
-              class="primary-button delete-history-btn"
-              data-id="${escapeHTML(item.id)}"
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      `
-    )
-    .join("");
-
-  document.querySelectorAll<HTMLButtonElement>(".open-folder-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const targetPath = btn.getAttribute("data-path");
-
-      if (targetPath) {
-        try {
-          await revealItemInDir(targetPath);
-        } catch (err) {
-          alert(`Could not open folder: ${err}`);
-        }
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>(".delete-history-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-id");
-
-      if (!id) return;
-
-      const confirmed = await ask(
-        "Are you sure you want to remove this record from History? The converted file will not be deleted.",
-        {
-          title: "Delete History Record",
-          kind: "warning",
-          okLabel: "Delete",
-          cancelLabel: "Cancel"
-        }
+async function checkAudioEncoderAvailability(): Promise<void> {
+  try {
+    const available = await invoke<boolean>("is_ffmpeg_available");
+    for (const format of audioFormats) {
+      const option = outputFormatSelect.querySelector<HTMLOptionElement>(
+        `option[value="${format}"]`
       );
+      if (!option) continue;
 
-      if (!confirmed) return;
+      if (available) {
+        delete option.dataset.unsupported;
+      } else {
+        option.dataset.unsupported = "true";
+      }
+    }
 
-      removeHistoryItem(id);
-      renderHistory();
-    });
-  });
+    audioDependencyNotice.hidden = available;
+    if (!available) {
+      audioDependencyNotice.textContent =
+        "Audio conversion requires FFmpeg on PATH. Install FFmpeg and restart Unifyle; audio formats are disabled until then.";
+    }
+  } catch (error) {
+    audioDependencyNotice.hidden = false;
+    audioDependencyNotice.textContent =
+      `Could not check FFmpeg availability: ${String(error)}. Audio conversion may not work.`;
+    console.error("Could not check FFmpeg availability:", error);
+  }
+
+  updateQueue();
 }
 
-const historySearch = document.querySelector<HTMLInputElement>("#history-search")!;
-historySearch.addEventListener("input", () => {
-  renderHistory();
-});
-
-const historyFormatFilter =
-  document.querySelector<HTMLSelectElement>("#history-format-filter")!;
-historyFormatFilter.addEventListener("change", () => {
-  renderHistory();
-});
+outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
+updatePdfSettingsVisibility();
 
 // Switch to Converter View
 converterNav.addEventListener("click", () => {
@@ -959,24 +736,6 @@ historyNav.addEventListener("click", () => {
   renderHistory();
 });
 
-// Clear History
-clearHistoryButton.addEventListener("click", async () => {
-  const confirmed = await ask(
-    "Are you sure you want to clear all conversion history? Your converted files will not be deleted.",
-    {
-      title: "Clear Conversion History",
-      kind: "warning",
-      okLabel: "Clear History",
-      cancelLabel: "Cancel"
-    }
-  );
-
-  if (!confirmed) return;
-
-  clearHistory();
-  renderHistory();
-});
-
 // Initialize file browsing and drag and drop
 setupUploadArea(uploadSection, browseButton, {
   onDroppedPaths: (paths) => {
@@ -987,6 +746,7 @@ setupUploadArea(uploadSection, browseButton, {
 
 window.addEventListener("files-updated", updateQueue);
 updateQueue();
+void checkAudioEncoderAvailability();
 
 // Handle clearing the queue
 clearQueueButton.addEventListener("click", async () => {

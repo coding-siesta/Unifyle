@@ -1,9 +1,10 @@
 [package]
 name = "unifyle"
-version = "0.1.0"
+version = "0.1.7+2"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
+rust-version = "1.87"
 
 [lib]
 name = "unifyle_lib"
@@ -33,6 +34,7 @@ docx-rs = "0.4"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 tar = "0.4"
 quick-xml = "0.37"
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 
 [profile.release]
 codegen-units = 1

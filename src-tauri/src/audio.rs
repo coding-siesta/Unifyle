@@ -51,6 +51,21 @@ fn audio_format(format: &str) -> Result<AudioFormat, String> {
 }
 
 #[tauri::command]
+pub async fn is_ffmpeg_available() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| check_ffmpeg_available(Path::new("ffmpeg")))
+        .await
+        .map_err(|error| format!("Background task failed: {}", error))?
+}
+
+fn check_ffmpeg_available(ffmpeg_path: &Path) -> Result<bool, String> {
+    match Command::new(ffmpeg_path).arg("-version").output() {
+        Ok(output) => Ok(output.status.success()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("Could not check FFmpeg availability: {}", error)),
+    }
+}
+
+#[tauri::command]
 pub async fn convert_audio(
     input_path: String,
     output_format: String,
@@ -67,6 +82,15 @@ fn convert_audio_sync(
     input_path: &str,
     output_format: &str,
     bitrate_kbps: u32,
+) -> Result<String, String> {
+    convert_audio_with_ffmpeg(input_path, output_format, bitrate_kbps, Path::new("ffmpeg"))
+}
+
+fn convert_audio_with_ffmpeg(
+    input_path: &str,
+    output_format: &str,
+    bitrate_kbps: u32,
+    ffmpeg_path: &Path,
 ) -> Result<String, String> {
     let input = PathBuf::from(input_path);
     if !input.is_file() {
@@ -97,7 +121,7 @@ fn convert_audio_sync(
     }
 
     let output = reserve_output_path(&input, format.extension)?;
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(ffmpeg_path);
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&input)
@@ -198,7 +222,53 @@ fn remove_incomplete_output(output: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::audio_format;
+    use super::{audio_format, convert_audio_with_ffmpeg};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn test_directory() -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "unifyle_audio_test_{}_{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    fn ffmpeg_available() -> bool {
+        matches!(
+            Command::new("ffmpeg").arg("-version").output(),
+            Ok(output) if output.status.success()
+        )
+    }
+
+    fn write_silent_wav(path: &Path) {
+        let sample_rate = 8_000u32;
+        let sample_count = 800u32;
+        let data_size = sample_count * 2;
+        let mut wav = Vec::with_capacity((44 + data_size) as usize);
+
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_size.to_le_bytes());
+        wav.resize((44 + data_size) as usize, 0);
+
+        fs::write(path, wav).unwrap();
+    }
 
     #[test]
     fn maps_supported_audio_formats_to_encoders() {
@@ -215,5 +285,75 @@ mod tests {
         assert!(audio_format("ogg").unwrap().supports_bitrate);
         assert!(!audio_format("wav").unwrap().supports_bitrate);
         assert!(!audio_format("flac").unwrap().supports_bitrate);
+    }
+
+    #[test]
+    fn reports_missing_ffmpeg_as_unavailable() {
+        let directory = test_directory();
+        let missing_ffmpeg = directory.join("ffmpeg-not-installed");
+
+        assert_eq!(super::check_ffmpeg_available(&missing_ffmpeg), Ok(false));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reports_missing_ffmpeg_and_removes_reserved_output() {
+        let directory = test_directory();
+        let input = directory.join("sample.wav");
+        fs::write(&input, b"input").unwrap();
+        let missing_ffmpeg = directory.join("ffmpeg-not-installed");
+
+        let error =
+            convert_audio_with_ffmpeg(input.to_str().unwrap(), "flac", 128, &missing_ffmpeg)
+                .unwrap_err();
+
+        assert!(error.contains("FFmpeg was not found"), "{error}");
+        assert!(!directory.join("sample.flac").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn converts_valid_audio_when_ffmpeg_is_available() {
+        if !ffmpeg_available() {
+            eprintln!("Skipping FFmpeg integration test: FFmpeg is not installed.");
+            return;
+        }
+
+        let directory = test_directory();
+        let input = directory.join("sample.wav");
+        write_silent_wav(&input);
+
+        let output =
+            convert_audio_with_ffmpeg(input.to_str().unwrap(), "flac", 128, Path::new("ffmpeg"))
+                .unwrap();
+
+        let output = PathBuf::from(output);
+        assert!(output.is_file());
+        assert!(fs::metadata(&output).unwrap().len() > 0);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reports_rejected_audio_and_removes_incomplete_output_when_ffmpeg_is_available() {
+        if !ffmpeg_available() {
+            eprintln!("Skipping FFmpeg integration test: FFmpeg is not installed.");
+            return;
+        }
+
+        let directory = test_directory();
+        let input = directory.join("invalid.wav");
+        fs::write(&input, b"not a valid audio file").unwrap();
+
+        let error =
+            convert_audio_with_ffmpeg(input.to_str().unwrap(), "flac", 128, Path::new("ffmpeg"))
+                .unwrap_err();
+
+        assert!(
+            error.contains("FFmpeg could not convert the audio"),
+            "{error}"
+        );
+        assert!(!directory.join("invalid.flac").exists());
+        fs::remove_dir_all(directory).unwrap();
     }
 }
