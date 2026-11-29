@@ -16,6 +16,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 - **Error Handling** – View conversion failures and their corresponding error messages.
 - **Archives** – Create ZIP and TAR files, preview archive contents, and extract ZIP/TAR files.
 - **Audio Conversion** – Convert MP3, WAV, FLAC, AAC, and OGG audio with selectable bitrate for lossy formats.
+- **Video Conversion** – Convert MP4, MKV, MOV, AVI, and WEBM videos with maximum-resolution and quality settings, or extract audio.
 - **Document Conversion** – Convert supported PDF, DOCX, Markdown, HTML, and TXT files.
 
 ## Supported Formats
@@ -26,6 +27,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 | Documents | PDF, DOCX, Markdown, HTML, TXT | Supported conversion paths vary by format |
 | Archives | ZIP, TAR | Supported |
 | Audio | MP3, WAV, FLAC, AAC, OGG | Supported (requires FFmpeg) |
+| Video | MP4, MKV, MOV, AVI, WEBM | Supported (requires FFmpeg and the matching encoders) |
 
 *7Z support is deferred until there is a clear need and a suitable dependency.*
 
@@ -34,7 +36,7 @@ Unifyle is a desktop application designed to make file conversion simple and con
 - **Tauri 2** – Desktop application framework
 - **TypeScript** – Frontend development
 - **Rust** – Backend functionality
-- **FFmpeg** – Audio decoding and encoding (must be installed and available on `PATH`)
+- **FFmpeg** – Audio/video decoding and encoding (must be installed and available on `PATH`; video output also depends on the codecs enabled in that FFmpeg build)
 - **Vite** – Development server and build tooling
 - **Image Crate** – Image processing and conversion
 
@@ -46,7 +48,7 @@ Before running Unifyle, make sure you have installed:
 
 - [Node.js](https://nodejs.org/)
 - [Rust 1.87 or later](https://www.rust-lang.org/tools/install)
-- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio conversion; restart Unifyle after installing it)
+- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio/video conversion; restart Unifyle after installing it. Video conversion needs FFmpeg builds with the selected target codecs, such as libx264 and AAC for MP4/MKV/MOV, libvpx-vp9 and libopus for WEBM, and MPEG-4/MP3 encoders for AVI.)
 - [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (Windows)
 
 ### Installation
@@ -77,7 +79,7 @@ Before running Unifyle, make sure you have installed:
 
 ## Project Status
 
-Unifyle is currently under development. Image, audio, document, and archive tools are implemented, while additional formats and features are planned for future updates.
+Unifyle is currently under development. Image, audio, video, document, and archive tools are implemented, while additional formats and features are planned for future updates. FFmpeg is an external dependency and is not bundled with the application; users must install a compatible FFmpeg build themselves.
 
 ## Contributing
 

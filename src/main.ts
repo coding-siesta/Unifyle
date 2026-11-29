@@ -153,6 +153,14 @@ app.innerHTML = `
                       <option value="aac">AAC</option>
                       <option value="ogg">OGG (Vorbis)</option>
                     </optgroup>
+                    <optgroup label="Video conversion">
+                      <option value="mp4">MP4</option>
+                      <option value="mkv">MKV</option>
+                      <option value="mov">MOV</option>
+                      <option value="avi">AVI</option>
+                      <option value="webm">WEBM</option>
+                      <option value="video-extract-audio">Extract audio</option>
+                    </optgroup>
                     <optgroup label="Archive tools">
                       <option value="archive-zip">Create ZIP archive</option>
                       <option value="archive-tar">Create TAR archive</option>
@@ -242,6 +250,32 @@ app.innerHTML = `
             </div>
           </section>
 
+          <section id="video-settings" class="pdf-settings" hidden>
+            <h3>Video settings</h3>
+            <div class="pdf-settings-grid">
+              <div class="pdf-setting">
+                <label for="video-resolution">Maximum resolution</label>
+                <select id="video-resolution">
+                  <option value="original" selected>Original (no scaling)</option>
+                  <option value="480">480p</option>
+                  <option value="720">720p</option>
+                  <option value="1080">1080p</option>
+                  <option value="1440">1440p</option>
+                  <option value="2160">2160p (4K)</option>
+                </select>
+              </div>
+              <div class="pdf-setting">
+                <label for="video-quality">Quality</label>
+                <select id="video-quality">
+                  <option value="high">High quality (larger file)</option>
+                  <option value="medium" selected>Balanced</option>
+                  <option value="low">Smaller file</option>
+                </select>
+              </div>
+            </div>
+            <p class="audio-setting-hint">Resolution is a maximum height; smaller videos are not enlarged.</p>
+          </section>
+
           <!-- PDF-TO-IMAGES SETTINGS -->
           <section id="pdf-to-img-settings" class="pdf-settings" hidden>
             <h3>PDF to image settings</h3>
@@ -280,8 +314,18 @@ app.innerHTML = `
           </section>
 
           <section id="audio-settings" class="pdf-settings" hidden>
-            <h3>Audio settings</h3>
+            <h3 id="audio-settings-title">Audio settings</h3>
             <div class="pdf-settings-grid">
+              <div id="audio-extract-format-control" class="pdf-setting" hidden>
+                <label for="audio-extract-format">Output audio format</label>
+                <select id="audio-extract-format">
+                  <option value="mp3" selected>MP3</option>
+                  <option value="wav">WAV</option>
+                  <option value="flac">FLAC</option>
+                  <option value="aac">AAC</option>
+                  <option value="ogg">OGG (Vorbis)</option>
+                </select>
+              </div>
               <div class="pdf-setting">
                 <label for="audio-bitrate">Bitrate</label>
                 <select id="audio-bitrate">
@@ -546,9 +590,17 @@ const pdfOptimizeSettings = document.querySelector<HTMLElement>("#pdf-optimize-s
 const pdfOptPreset = document.querySelector<HTMLSelectElement>("#pdf-opt-preset")!;
 const pdfOptStripMeta = document.querySelector<HTMLSelectElement>("#pdf-opt-strip-meta")!;
 const audioSettings = document.querySelector<HTMLElement>("#audio-settings")!;
+const audioSettingsTitle = document.querySelector<HTMLHeadingElement>("#audio-settings-title")!;
+const audioExtractFormatControl =
+  document.querySelector<HTMLElement>("#audio-extract-format-control")!;
+const audioExtractFormat =
+  document.querySelector<HTMLSelectElement>("#audio-extract-format")!;
 const audioBitrate = document.querySelector<HTMLSelectElement>("#audio-bitrate")!;
 const audioBitrateHint =
   document.querySelector<HTMLParagraphElement>("#audio-bitrate-hint")!;
+const videoSettings = document.querySelector<HTMLElement>("#video-settings")!;
+const videoResolution = document.querySelector<HTMLSelectElement>("#video-resolution")!;
+const videoQuality = document.querySelector<HTMLSelectElement>("#video-quality")!;
 const docxBestEffortNotice =
   document.querySelector<HTMLElement>("#docx-best-effort-notice")!;
 
@@ -572,9 +624,15 @@ const queueElements = {
 };
 
 const audioFormats = ["mp3", "wav", "flac", "aac", "ogg"];
+const videoFormats = ["mp4", "mkv", "mov", "avi", "webm"];
+const videoActions = [...videoFormats, "video-extract-audio"];
 
 function isAudioFileName(name: string): boolean {
   return /\.(mp3|wav|flac|aac|ogg)$/i.test(name);
+}
+
+function isVideoFileName(name: string): boolean {
+  return /\.(mp4|mkv|mov|avi|webm)$/i.test(name);
 }
 
 function hasPdfFilesInQueue(): boolean {
@@ -584,7 +642,10 @@ function hasPdfFilesInQueue(): boolean {
 function updatePdfSettingsVisibility(): void {
   const selectedFormat = outputFormatSelect.value;
   const isAudioFormat = ["mp3", "wav", "flac", "aac", "ogg"].includes(selectedFormat);
-  const isLosslessAudio = selectedFormat === "wav" || selectedFormat === "flac";
+  const isAudioExtraction = selectedFormat === "video-extract-audio";
+  const selectedAudioFormat = isAudioExtraction ? audioExtractFormat.value : selectedFormat;
+  const isLosslessAudio = selectedAudioFormat === "wav" || selectedAudioFormat === "flac";
+  const isVideoFormat = videoFormats.includes(selectedFormat);
   const isArchiveAction = selectedFormat.startsWith("archive-");
   const isImageToPdf = selectedFormat === "pdf" || selectedFormat === "pdf-combined";
   const isOptimize = selectedFormat === "pdf-optimize";
@@ -602,13 +663,22 @@ function updatePdfSettingsVisibility(): void {
   pdfOptimizeSettings.hidden = !isOptimize;
   pdfToImgSettings.hidden = !isPdfToImg;
   docxBestEffortNotice.hidden = !isPdfToDocx;
-  audioSettings.hidden = !isAudioFormat;
+  audioSettings.hidden = !isAudioFormat && !isAudioExtraction;
+  audioSettingsTitle.textContent = isAudioExtraction
+    ? "Audio extraction settings"
+    : "Audio settings";
+  audioExtractFormatControl.hidden = !isAudioExtraction;
   audioBitrate.disabled = isLosslessAudio;
   audioBitrateHint.textContent = isLosslessAudio
-    ? `Bitrate selection does not apply to lossless ${selectedFormat.toUpperCase()} audio.`
+    ? `Bitrate selection does not apply to lossless ${selectedAudioFormat.toUpperCase()} audio.`
     : "Used for MP3, AAC, and OGG output.";
+  videoSettings.hidden = !isVideoFormat;
 
-  if (isAudioFormat) {
+  if (isAudioExtraction) {
+    convertButton.textContent = "Extract Audio →";
+  } else if (isVideoFormat) {
+    convertButton.textContent = "Convert Video →";
+  } else if (isAudioFormat) {
     convertButton.textContent = "Convert Audio →";
   } else if (isImageToPdf) {
     convertButton.textContent = "Preview PDF →";
@@ -629,9 +699,14 @@ function updatePdfSettingsVisibility(): void {
   outputFormatLabel.textContent = isArchiveAction ? "Archive action" : "Convert to";
   const formatHint = getOutputFormatHint(selectedFormat);
   const hasAudioFiles = getSelectedFiles().some((file) => isAudioFileName(file.name));
-  outputFormatHint.textContent = hasAudioFiles
-    ? `Audio files can only be converted to audio formats or included in an archive. ${formatHint}`
-    : formatHint;
+  const hasVideoFiles = getSelectedFiles().some((file) => isVideoFileName(file.name));
+  outputFormatHint.textContent = hasAudioFiles && hasVideoFiles
+    ? `Audio and video files cannot be converted together; choose an archive action. ${formatHint}`
+    : hasAudioFiles
+      ? `Audio files can only be converted to audio formats or included in an archive. ${formatHint}`
+      : hasVideoFiles
+        ? `Video files can only be converted to video formats, have audio extracted, or be included in an archive. ${formatHint}`
+        : formatHint;
   syncOutputFormatMenu();
 }
 
@@ -647,6 +722,12 @@ function getOutputFormatHint(format: string): string {
     flac: "Convert supported audio files to lossless FLAC.",
     aac: "Convert supported audio files to AAC.",
     ogg: "Convert supported audio files to OGG Vorbis.",
+    mp4: "Convert supported video files to MP4 (H.264/AAC).",
+    mkv: "Convert supported video files to MKV (H.264/AAC).",
+    mov: "Convert supported video files to MOV (H.264/AAC).",
+    avi: "Convert supported video files to AVI (MPEG-4/MP3).",
+    webm: "Convert supported video files to WEBM (VP9/Opus).",
+    "video-extract-audio": "Extract the audio track from video files.",
     ico: "Convert supported images to ICO format.",
     pdf: "Preview the result, then save one PDF for each queued image.",
     "pdf-combined": "Preview and save all queued images together in one PDF.",
@@ -665,12 +746,17 @@ function getOutputFormatHint(format: string): string {
 
 function updateQueue(): void {
   const hasAudioFiles = getSelectedFiles().some((file) => isAudioFileName(file.name));
+  const hasVideoFiles = getSelectedFiles().some((file) => isVideoFileName(file.name));
   outputFormatSelect.querySelectorAll<HTMLOptionElement>("option").forEach((option) => {
-    const disallowedForAudio =
-      hasAudioFiles &&
-      !audioFormats.includes(option.value) &&
-      !option.value.startsWith("archive-");
-    option.disabled = disallowedForAudio || option.dataset.unsupported === "true";
+    let allowedByInput = true;
+    if (hasAudioFiles && hasVideoFiles) {
+      allowedByInput = option.value.startsWith("archive-");
+    } else if (hasAudioFiles) {
+      allowedByInput = audioFormats.includes(option.value) || option.value.startsWith("archive-");
+    } else if (hasVideoFiles) {
+      allowedByInput = videoActions.includes(option.value) || option.value.startsWith("archive-");
+    }
+    option.disabled = !allowedByInput || option.dataset.unsupported === "true";
   });
   if (outputFormatSelect.selectedOptions[0]?.disabled) {
     const firstEnabledOption = Array.from(outputFormatSelect.options).find(
@@ -683,10 +769,10 @@ function updateQueue(): void {
   updatePdfSettingsVisibility();
 }
 
-async function checkAudioEncoderAvailability(): Promise<void> {
+async function checkFfmpegAvailability(): Promise<void> {
   try {
     const available = await invoke<boolean>("is_ffmpeg_available");
-    for (const format of audioFormats) {
+    for (const format of [...audioFormats, ...videoActions]) {
       const option = outputFormatSelect.querySelector<HTMLOptionElement>(
         `option[value="${format}"]`
       );
@@ -702,12 +788,12 @@ async function checkAudioEncoderAvailability(): Promise<void> {
     audioDependencyNotice.hidden = available;
     if (!available) {
       audioDependencyNotice.textContent =
-        "Audio conversion requires FFmpeg on PATH. Install FFmpeg and restart Unifyle; audio formats are disabled until then.";
+        "Audio and video conversion require FFmpeg on PATH. Install FFmpeg with the required encoders and restart Unifyle; these formats are disabled until then.";
     }
   } catch (error) {
     audioDependencyNotice.hidden = false;
     audioDependencyNotice.textContent =
-      `Could not check FFmpeg availability: ${String(error)}. Audio conversion may not work.`;
+      `Could not check FFmpeg availability: ${String(error)}. Audio and video conversion may not work.`;
     console.error("Could not check FFmpeg availability:", error);
   }
 
@@ -715,6 +801,7 @@ async function checkAudioEncoderAvailability(): Promise<void> {
 }
 
 outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
+audioExtractFormat.addEventListener("change", updatePdfSettingsVisibility);
 updatePdfSettingsVisibility();
 
 // Switch to Converter View
@@ -746,7 +833,7 @@ setupUploadArea(uploadSection, browseButton, {
 
 window.addEventListener("files-updated", updateQueue);
 updateQueue();
-void checkAudioEncoderAvailability();
+void checkFfmpegAvailability();
 
 // Handle clearing the queue
 clearQueueButton.addEventListener("click", async () => {
@@ -1111,12 +1198,26 @@ convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
   const selectedOutputFormat = outputFormatSelect.value;
   const hasAudioFiles = selectedFiles.some((file) => isAudioFileName(file.name));
+  const hasVideoFiles = selectedFiles.some((file) => isVideoFileName(file.name));
+  if (hasAudioFiles && hasVideoFiles && !selectedOutputFormat.startsWith("archive-")) {
+    alert("Audio and video files cannot be converted together. Choose an archive action or remove one file type.");
+    return;
+  }
   if (
     hasAudioFiles &&
     !audioFormats.includes(selectedOutputFormat) &&
     !selectedOutputFormat.startsWith("archive-")
   ) {
     alert("Audio files can only be converted to audio formats or included in an archive.");
+    return;
+  }
+  if (
+    hasVideoFiles &&
+    !hasAudioFiles &&
+    !videoActions.includes(selectedOutputFormat) &&
+    !selectedOutputFormat.startsWith("archive-")
+  ) {
+    alert("Video files can only be converted to video formats, have audio extracted, or be included in an archive.");
     return;
   }
 
@@ -1229,7 +1330,9 @@ convertButton.addEventListener("click", async () => {
     "wav",
     "flac",
     "aac",
-    "ogg"
+    "ogg",
+    ...videoFormats,
+    "video-extract-audio"
   ];
   if (!validFormats.includes(outputFormat)) {
     alert("Please select a supported output format.");
@@ -1248,6 +1351,59 @@ convertButton.addEventListener("click", async () => {
       isCombinedPdf
         ? "Select at least one image with a file path to combine into a PDF."
         : "Please add files using Browse Files or drag and drop."
+    );
+    return;
+  }
+
+  if (videoActions.includes(outputFormat)) {
+    const videoFiles = filesWithPaths.filter((file) => isVideoFileName(file.name));
+    if (videoFiles.length === 0) {
+      alert("Please add at least one MP4, MKV, MOV, AVI, or WEBM video file.");
+      return;
+    }
+
+    videoFiles.forEach((file) => updateFileStatus(file.id, "converting"));
+    updateQueue();
+
+    const extractingAudio = outputFormat === "video-extract-audio";
+    const extractedFormat = audioExtractFormat.value;
+    let successful = 0;
+    let failed = 0;
+    const summaries: string[] = [];
+    for (const file of videoFiles) {
+      try {
+        const outputPath = extractingAudio
+          ? await invoke<string>("extract_audio_from_video", {
+              inputPath: file.path,
+              outputFormat: extractedFormat,
+              bitrateKbps: Number(audioBitrate.value)
+            })
+          : await invoke<string>("convert_video", {
+              inputPath: file.path,
+              outputFormat,
+              resolution: videoResolution.value,
+              quality: videoQuality.value
+            });
+        const resultFormat = extractingAudio ? extractedFormat : outputFormat;
+        updateFileStatus(file.id, "completed", outputPath);
+        addToHistory({
+          fileName: file.name,
+          outputFormat: resultFormat,
+          outputPath
+        });
+        summaries.push(`${file.name} → ${outputPath}`);
+        successful++;
+      } catch (error) {
+        updateFileStatus(file.id, "failed", null, String(error));
+        summaries.push(`${file.name}: Failed — ${String(error)}`);
+        failed++;
+      }
+      updateQueue();
+    }
+
+    const operation = extractingAudio ? "Audio extraction" : "Video conversion";
+    alert(
+      `${operation} finished!\n\nSuccessful: ${successful}\nFailed: ${failed}\n\n${summaries.join("\n\n")}`
     );
     return;
   }

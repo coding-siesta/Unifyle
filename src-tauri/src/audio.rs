@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{fs::OpenOptions, io::ErrorKind};
 
-struct AudioFormat {
-    extension: &'static str,
-    codec: &'static str,
-    muxer: &'static str,
-    supports_bitrate: bool,
+pub(super) struct AudioFormat {
+    pub(super) extension: &'static str,
+    pub(super) codec: &'static str,
+    pub(super) muxer: &'static str,
+    pub(super) supports_bitrate: bool,
 }
 
-fn audio_format(format: &str) -> Result<AudioFormat, String> {
+pub(super) fn audio_format(format: &str) -> Result<AudioFormat, String> {
     match format
         .trim()
         .trim_start_matches('.')

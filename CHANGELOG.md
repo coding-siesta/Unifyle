@@ -1,5 +1,12 @@
 # Unifyle Development Changelog
 
+## Unifyle Dev Update (Part 4.8) — Nov 29, 2026
+
+- **Video Conversion:** Added MP4, MKV, MOV, AVI, and WEBM conversion with maximum-height resolution and quality controls, plus audio extraction to supported audio formats.
+- **FFmpeg Integration:** Reused the existing FFmpeg availability check; video output requires a system FFmpeg build with the encoders needed by the selected container. FFmpeg is not bundled.
+- **File Selection:** Added supported video formats to the native picker and conversion menu.
+- **Validation:** Added Rust coverage for video container mappings, invalid settings and inputs, cleanup when FFmpeg is missing, and FFmpeg-backed MP4 conversion/audio extraction when required encoders are available.
+
 ## Unifyle Dev Update (Part 7) — Nov 29, 2026
 **Version:** v0.1.7+2 (display version: v0.1.7.2)
 **Branch:** `matt-v2`
