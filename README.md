@@ -1,96 +1,126 @@
 # Unifyle
 
-**A simple desktop file converter built with Tauri, TypeScript, and Rust.**
+**A desktop file conversion workspace built with Tauri 2, TypeScript, and Rust.**
 
-Unifyle is a desktop application designed to make file conversion simple and convenient through a clean, user-friendly interface.
+Unifyle combines image, document, archive, audio, and video tools in a single native desktop interface. It includes a conversion queue, conversion history, configurable PDF and media options, drag-and-drop file selection, and light, dark, and system themes.
 
 **Current package version:** 0.1.7+2 (display version: 0.1.7.2)
 
 ## Features
 
-- **File Selection** – Browse and select files from your computer.
-- **Drag and Drop** – Easily add files by dragging them into the application.
-- **Image Conversion** – Convert PNG, JPG, WEBP, AVIF, BMP, GIF, TIFF, and ICO images; HEIC/HEIF support is optional.
-- **Conversion Queue** – View selected files and their conversion status.
-- **Conversion History** – Navigate through the application's history section.
-- **Error Handling** – View conversion failures and their corresponding error messages.
-- **Archives** – Create ZIP and TAR files, preview archive contents, and extract ZIP/TAR files.
-- **Audio Conversion** – Convert MP3, WAV, FLAC, AAC, and OGG audio with selectable bitrate for lossy formats.
-- **Video Conversion** – Convert MP4, MKV, MOV, AVI, and WEBM videos with maximum-resolution and quality settings, or extract audio.
-- **Document Conversion** – Convert supported PDF, DOCX, Markdown, HTML, and TXT files.
+- **Native file selection** – Browse multiple files or drag and drop them into the conversion queue.
+- **Image conversion** – Convert PNG, JPEG/JPG, WEBP, AVIF, BMP, GIF, TIFF, and ICO images.
+- **PDF tools** – Create one PDF per image or a combined PDF, preview and save output, render PDF pages to images, optimize PDFs, and convert PDFs to DOCX with best-effort text extraction.
+- **Document and web conversion** – Convert Markdown/HTML/TXT to PDF, Markdown to HTML, TXT to DOCX, DOCX to TXT/PDF, and PDF to DOCX.
+- **Archive tools** – Create ZIP/TAR archives, preview ZIP/TAR entries, and extract supported archives to a unique output directory.
+- **Audio conversion** – Convert to MP3, WAV, FLAC, AAC, or OGG with bitrate controls for lossy formats.
+- **Video conversion** – Convert MP4, MKV, MOV, AVI, or WEBM with resolution and quality controls, or extract audio from a video.
+- **Conversion queue** – Track ready, queued, active, completed, and failed files; remove files or clear the queue.
+- **Conversion history** – Search and filter saved conversion records, remove individual records, or clear history.
+- **Output safety** – Existing files are not overwritten; Unifyle generates a numbered or `_converted` filename when needed.
+- **Theme support** – Choose system, light, or dark appearance.
 
 ## Supported Formats
 
 | Category | Formats | Status |
 |---|---|---|
-| Images | PNG, JPG, WEBP, AVIF, BMP, GIF, TIFF, ICO | Supported; HEIC/HEIF requires optional support |
-| Documents | PDF, DOCX, Markdown, HTML, TXT | Supported conversion paths vary by format |
-| Archives | ZIP, TAR | Supported |
-| Audio | MP3, WAV, FLAC, AAC, OGG | Supported (requires FFmpeg) |
-| Video | MP4, MKV, MOV, AVI, WEBM | Supported (requires FFmpeg and the matching encoders) |
+| Images | PNG, JPG/JPEG, WEBP, AVIF, HEIC/HEIF, BMP, GIF, TIFF, ICO | HEIC/HEIF requires the optional `heic` build feature |
+| PDFs | PDF to images, PDF optimization, image to PDF, PDF to DOCX | Page rendering and optimization are supported; encrypted PDFs are rejected for relevant operations |
+| Documents and web | DOCX, Markdown (`.md`/`.markdown`), HTML (`.html`/`.htm`), TXT | Supported conversion paths are listed below |
+| Archives | ZIP, TAR | Creation, preview, and extraction |
+| Audio | MP3, WAV, FLAC, AAC, OGG | Requires FFmpeg on `PATH` |
+| Video | MP4, MKV, MOV, AVI, WEBM | Requires FFmpeg and codecs supported by the selected container |
 
-*7Z support is deferred until there is a clear need and a suitable dependency.*
+### Document conversion paths
+
+- Markdown → HTML or PDF
+- HTML → PDF
+- TXT → PDF or DOCX
+- DOCX → TXT or PDF
+- PDF → DOCX (best-effort; layout, tables, fonts, and image-only pages may require cleanup)
+
+PDF and DOCX conversion may use a system headless browser or office application when available, but Unifyle includes built-in fallbacks for several text conversions.
+
+### Media output details
+
+- **Audio:** MP3, AAC, and OGG expose selectable bitrates; WAV and FLAC are lossless and do not expose bitrate selection.
+- **Video:** supported resolutions are original, 480p, 720p, 1080p, 1440p, and 2160p. Resolution is a maximum height and does not enlarge smaller videos.
+- **Video encoders:** MP4/MKV/MOV use libx264 and AAC, AVI uses MPEG-4 and MP3, and WEBM uses libvpx-vp9 and libopus.
+- **Extraction:** audio can be extracted from MP4, MKV, MOV, AVI, and WEBM as MP3, WAV, FLAC, AAC, or OGG.
 
 ## Built With
 
-- **Tauri 2** – Desktop application framework
-- **TypeScript** – Frontend development
-- **Rust** – Backend functionality
-- **FFmpeg** – Audio/video decoding and encoding (must be installed and available on `PATH`; video output also depends on the codecs enabled in that FFmpeg build)
-- **Vite** – Development server and build tooling
-- **Image Crate** – Image processing and conversion
+- Tauri 2
+- TypeScript and Vite
+- Rust 2024
+- `image`, `printpdf`, `lopdf`, `hayro`, `pulldown-cmark`, `docx-rs`, `zip`, `tar`, and `jpeg-encoder`
+- FFmpeg for audio and video operations
 
 ## Getting Started
 
 ### Prerequisites
 
-Before running Unifyle, make sure you have installed:
-
-- [Node.js](https://nodejs.org/)
+- [Node.js](https://nodejs.org/) with npm
 - [Rust 1.87 or later](https://www.rust-lang.org/tools/install)
-- [FFmpeg](https://ffmpeg.org/) (installed and available on `PATH` for audio/video conversion; restart Unifyle after installing it. Video conversion needs FFmpeg builds with the selected target codecs, such as libx264 and AAC for MP4/MKV/MOV, libvpx-vp9 and libopus for WEBM, and MPEG-4/MP3 encoders for AVI.)
-- [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (Windows)
+- Tauri 2 platform dependencies for your operating system
+- [FFmpeg](https://ffmpeg.org/) for audio/video conversion; install it and ensure `ffmpeg` is available on `PATH`
+- Microsoft C++ Build Tools on Windows, or the equivalent native build toolchain required by Tauri
+
+Unifyle does not bundle FFmpeg. Restart the application after installing FFmpeg or changing `PATH`.
 
 ### Installation
 
-1. Clone the repository:
+```bash
+git clone https://github.com/coding-siesta/Unifyle.git
+cd Unifyle
+npm install
+```
 
-   ```bash
-   git clone https://github.com/coding-siesta/Unifyle.git
-   ```
+### Development
 
-2. Navigate to the project directory:
+```bash
+npm run tauri dev
+```
 
-   ```bash
-   cd Unifyle
-   ```
+This runs the Vite frontend and starts the Tauri desktop application.
 
-3. Install dependencies:
+### Frontend build
 
-   ```bash
-   npm install
-   ```
+```bash
+npm run build
+```
 
-4. Run the application in development mode:
+The frontend build runs TypeScript checking and creates the production files in `dist/`.
 
-   ```bash
-   npm run tauri dev
-   ```
+### Desktop bundle
 
-## Project Status
+```bash
+npm run tauri build
+```
 
-Unifyle is currently under development. Image, audio, video, document, and archive tools are implemented, while additional formats and features are planned for future updates. FFmpeg is an external dependency and is not bundled with the application; users must install a compatible FFmpeg build themselves.
+### Rust tests
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## Behavior and Limitations
+
+- Animated GIF and multi-page TIFF input uses the first frame/page.
+- Archive creation accepts files; directory dragging is not an archive-directory source.
+- PDF to DOCX is best-effort and does not perform OCR.
+- HEIC/HEIF is disabled unless Unifyle is compiled with its optional `heic` feature and compatible libheif support.
+- 7Z is not currently supported.
+- Conversion history is stored locally in the app's browser storage. Deleting a history record does not delete the converted file.
 
 ## Contributing
 
-Suggestions, feedback, and contributions are welcome!
-
-If you encounter a bug or have an idea for improvement, feel free to open an issue or submit a pull request.
+Suggestions, feedback, and contributions are welcome. Please open an issue or submit a pull request with a clear description of the change.
 
 ## Author
 
 **coding-siesta**
-
+**matt-ayaka**
 ---
 
-*Built as a desktop application project using Tauri, TypeScript, and Rust.*
+*Built as a desktop application project using Tauri 2, TypeScript, and Rust.*
