@@ -4,6 +4,9 @@
 
 - **Video Conversion:** Added MP4, MKV, MOV, AVI, and WEBM conversion with maximum-height resolution and quality controls, plus audio extraction to supported audio formats.
 - **FFmpeg Integration:** Reused the existing FFmpeg availability check; video output requires a system FFmpeg build with the encoders needed by the selected container. FFmpeg is not bundled.
+- **FFmpeg Diagnostics:** Added encoder-aware format availability checks and clearer missing-encoder and unreadable-media errors.
+- **Progress and Layout:** Added accessible indeterminate progress states and compact settings behavior for short desktop windows.
+- **Version Alignment:** Aligned the displayed application version with package metadata.
 - **File Selection:** Added supported video formats to the native picker and conversion menu.
 - **Validation:** Added Rust coverage for video container mappings, invalid settings and inputs, cleanup when FFmpeg is missing, and FFmpeg-backed MP4 conversion/audio extraction when required encoders are available.
 

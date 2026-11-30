@@ -53,7 +53,7 @@ app.innerHTML = `
             <option value="dark">Dark</option>
           </select>
         </div>
-        <div class="version">UNIFYLE DESKTOP <span>v.1.0.0</span></div>
+        <div class="version">UNIFYLE DESKTOP <span>v0.1.7.2</span></div>
       </div>
     </aside>
 
@@ -864,24 +864,62 @@ function startFileConversion(file: SelectedFile, targetFormat: string): void {
 
 async function checkFfmpegAvailability(): Promise<void> {
   try {
-    const available = await invoke<boolean>("is_ffmpeg_available");
+    const status = await invoke<{
+      available: boolean;
+      encoders: string[];
+      error: string | null;
+    }>("get_ffmpeg_status");
+    const encoders = new Set(status.encoders.map((encoder) => encoder.toLowerCase()));
+    const requiredEncoders: Record<string, string[]> = {
+      mp3: ["libmp3lame"],
+      wav: ["pcm_s16le"],
+      flac: ["flac"],
+      aac: ["aac"],
+      ogg: ["libvorbis"],
+      mp4: ["libx264", "aac"],
+      mkv: ["libx264", "aac"],
+      mov: ["libx264", "aac"],
+      avi: ["mpeg4", "libmp3lame"],
+      webm: ["libvpx-vp9", "libopus"],
+      "video-extract-audio": []
+    };
+
     for (const format of [...audioFormats, ...videoActions]) {
       const option = outputFormatSelect.querySelector<HTMLOptionElement>(
         `option[value="${format}"]`
       );
       if (!option) continue;
 
-      if (available) {
-        delete option.dataset.unsupported;
-      } else {
+      const missing = status.available
+        ? (requiredEncoders[format] ?? []).filter(
+            (encoder) => !encoders.has(encoder)
+          )
+        : ["FFmpeg"];
+
+      if (missing.length > 0) {
         option.dataset.unsupported = "true";
+        option.title = `Unavailable: missing ${missing.join(", ")}`;
+      } else {
+        option.removeAttribute("data-unsupported");
+        option.removeAttribute("title");
       }
     }
 
-    audioDependencyNotice.hidden = available;
-    if (!available) {
+    const unsupportedOptions = [...audioFormats, ...videoActions].filter(
+      (format) =>
+        outputFormatSelect.querySelector<HTMLOptionElement>(
+          `option[value="${format}"]`
+        )?.dataset.unsupported === "true"
+    );
+
+    audioDependencyNotice.hidden = status.available && unsupportedOptions.length === 0;
+    if (!status.available) {
       audioDependencyNotice.textContent =
-        "Audio and video conversion require FFmpeg on PATH. Install FFmpeg with the required encoders and restart Unifyle; these formats are disabled until then.";
+        status.error ??
+        "FFmpeg is unavailable. Install FFmpeg and make sure it is on PATH, then restart Unifyle.";
+    } else if (unsupportedOptions.length > 0) {
+      audioDependencyNotice.textContent =
+        "FFmpeg is available, but some formats require encoders that are missing from this build. Unsupported options are disabled.";
     }
   } catch (error) {
     audioDependencyNotice.hidden = false;

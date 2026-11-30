@@ -1354,6 +1354,7 @@ pub fn run() {
             greet,
             is_heic_supported,
             audio::is_ffmpeg_available,
+            audio::get_ffmpeg_status,
             audio::convert_audio,
             video::convert_video,
             video::extract_audio_from_video,
