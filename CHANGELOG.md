@@ -2,7 +2,7 @@
 
 ## Unifyle Dev Update (Part 7) — Nov 29, 2026
 **Version:** v0.1.7+2 (display version: v0.1.7.2)
-**Branch:** `matt-v2`
+**Branch:** `main-v2`
 
 - **Audio Conversion:** Added MP3, WAV, FLAC, AAC, and OGG conversion with bitrate selection for lossy formats. Audio conversion requires FFmpeg installed and available on `PATH`.
 - **Audio Dependency Guidance:** Unifyle now checks for FFmpeg at startup and explains how to enable audio conversion when it is missing.
