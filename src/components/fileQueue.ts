@@ -2,6 +2,11 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { SelectedFile } from "../types/file";
 import { formatSize, escapeHTML } from "../utils/formatters";
 import { removeFile } from "../services/fileService";
+import { setFileOutputFormat } from "../services/fileService";
+import {
+  formatLabels,
+  getSupportedFormatsForFile
+} from "../utils/fileFormats";
 
 interface QueueElements {
   fileList: HTMLDivElement;
@@ -12,6 +17,7 @@ interface QueueElements {
   activityTitle: HTMLElement;
   activityHint: HTMLElement;
   activityCount: HTMLElement;
+  outputFormatSelect: HTMLSelectElement;
 }
 
 export function renderFiles(
@@ -26,7 +32,8 @@ export function renderFiles(
     activity,
     activityTitle,
     activityHint,
-    activityCount
+    activityCount,
+    outputFormatSelect
   } = elements;
   clearQueueButton.disabled =
   selectedFiles.length === 0 ||
@@ -118,6 +125,37 @@ export function renderFiles(
         `
         : "";
 
+    const supportedFormats = getSupportedFormatsForFile(file.name);
+    const selectedFormat =
+      file.outputFormat ??
+      (supportedFormats.includes(outputFormatSelect.value)
+        ? outputFormatSelect.value
+        : supportedFormats[0] ?? "");
+    const formatControl =
+      supportedFormats.length > 0
+        ? `
+          <label class="file-format-control">
+            <span>Convert to</span>
+            <select class="file-format-select" data-id="${file.id}" ${
+              file.status === "converting" || file.status === "queued" ? "disabled" : ""
+            }>
+              ${supportedFormats
+                .map((format) => {
+                  const option = outputFormatSelect.querySelector<HTMLOptionElement>(
+                    `option[value="${format}"]`
+                  );
+                  const disabled =
+                    option?.dataset.unsupported === "true" ? " disabled" : "";
+                  return `<option value="${format}" ${
+                    format === selectedFormat ? "selected" : ""
+                  }${disabled}>${escapeHTML(formatLabels[format] ?? format.toUpperCase())}</option>`;
+                })
+                .join("")}
+            </select>
+          </label>
+        `
+        : '<span class="file-format-unavailable">No supported conversion</span>';
+
     return `
       <div class="file-row">
         <div class="file-icon">▤</div>
@@ -129,6 +167,8 @@ export function renderFiles(
         </div>
 
         ${revealButton}
+
+        ${formatControl}
 
         <span class="file-status ${statusClass}">
           ${statusLabels[file.status]}
@@ -165,6 +205,15 @@ export function renderFiles(
       button.addEventListener("click", () => {
         const id = Number(button.dataset.id);
         removeFile(id);
+        window.dispatchEvent(new Event("files-updated"));
+      });
+    });
+
+  fileList.querySelectorAll<HTMLSelectElement>(".file-format-select")
+    .forEach((select) => {
+      select.addEventListener("change", () => {
+        const id = Number(select.dataset.id);
+        setFileOutputFormat(id, select.value);
         window.dispatchEvent(new Event("files-updated"));
       });
     });
