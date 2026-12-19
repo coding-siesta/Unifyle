@@ -46,6 +46,15 @@ app.innerHTML = `
         <button class="nav-item" id="history-nav">
           <span>◷</span> History
         </button>
+        <button
+          class="nav-item"
+          id="help-nav"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="help-dialog"
+        >
+          <span>?</span> Help
+        </button>
       </nav>
 
       <details class="supported-formats">
@@ -503,6 +512,54 @@ app.innerHTML = `
       </section>
     </div>
   </dialog>
+
+  <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-dialog-title">
+    <div class="help-dialog-content">
+      <header class="help-dialog-header">
+        <div>
+          <p class="eyebrow">QUICK GUIDE</p>
+          <h2 id="help-dialog-title">How to use Unifyle</h2>
+        </div>
+        <button id="help-dialog-close" class="help-dialog-close" type="button" aria-label="Close help">Close</button>
+      </header>
+
+      <div class="help-guide">
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">1</span>
+          <div>
+            <h3>Add files</h3>
+            <p>Drag files into the upload area or browse your computer. You can add one file or several files of different types.</p>
+          </div>
+        </section>
+
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">2</span>
+          <div>
+            <h3>Choose output formats</h3>
+            <p>Use the top format selector to set the same output for all compatible files. You can also change the format on each file in the queue.</p>
+          </div>
+        </section>
+
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">3</span>
+          <div>
+            <h3>Convert and review</h3>
+            <p>Choose Convert Files to start. Conversion results appear in History, where you can find and open saved files.</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="help-batch-note">
+        <h3>One queue for single and batch conversion</h3>
+        <p>There is no need to switch modes. Add one file for a single conversion, or add multiple files for a batch. Mixed file types are supported, and each queue row can use a different output format.</p>
+      </section>
+
+      <footer class="help-dialog-footer">
+        <button id="help-converter-button" class="help-link-button" type="button">Go to Converter</button>
+        <button id="help-history-button" class="help-link-button" type="button">View History</button>
+      </footer>
+    </div>
+  </dialog>
 `;
 
 // Theme Initialization & Selector
@@ -517,9 +574,17 @@ if (themeSelect) {
 // Navigation & View Elements
 const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
 const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
+const helpNav = document.querySelector<HTMLButtonElement>("#help-nav")!;
 const converterView = document.querySelector<HTMLElement>("#converter-view")!;
 const historyView = document.querySelector<HTMLElement>("#history-view")!;
 const breadcrumb = document.querySelector<HTMLSpanElement>("#breadcrumb")!;
+const helpDialog = document.querySelector<HTMLDialogElement>("#help-dialog")!;
+const helpDialogClose =
+  document.querySelector<HTMLButtonElement>("#help-dialog-close")!;
+const helpConverterButton =
+  document.querySelector<HTMLButtonElement>("#help-converter-button")!;
+const helpHistoryButton =
+  document.querySelector<HTMLButtonElement>("#help-history-button")!;
 const renderHistory = setupHistoryView({
   historyList: document.querySelector<HTMLDivElement>("#history-list")!,
   historySearch: document.querySelector<HTMLInputElement>("#history-search")!,
@@ -911,6 +976,30 @@ historyNav.addEventListener("click", () => {
   historyView.style.display = "block";
   breadcrumb.innerHTML = `Workspace / <strong>History</strong>`;
   renderHistory();
+});
+
+helpNav.addEventListener("click", () => {
+  helpDialog.showModal();
+});
+
+helpDialogClose.addEventListener("click", () => {
+  helpDialog.close();
+});
+
+helpDialog.addEventListener("click", (event) => {
+  if (event.target === helpDialog) {
+    helpDialog.close();
+  }
+});
+
+helpConverterButton.addEventListener("click", () => {
+  helpDialog.close();
+  converterNav.click();
+});
+
+helpHistoryButton.addEventListener("click", () => {
+  helpDialog.close();
+  historyNav.click();
 });
 
 // Initialize file browsing and drag and drop
