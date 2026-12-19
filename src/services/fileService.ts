@@ -29,7 +29,8 @@ export function addBrowserFiles(files: File[]): void {
       status: "ready",
       progressHint: null,
       outputPath: null,
-      error: null
+      error: null,
+      outputFormat: null
     });
   });
 }
@@ -55,7 +56,8 @@ export function addDroppedPaths(paths: string[]): void {
       status: "ready",
       progressHint: null,
       outputPath: null,
-      error: null
+      error: null,
+      outputFormat: null
     });
   });
 }
@@ -77,6 +79,48 @@ export function updateFileStatus(
 
 export function removeFile(id: number): void {
   selectedFiles = selectedFiles.filter((file) => file.id !== id);
+}
+
+export function setFileOutputFormat(id: number, outputFormat: string): void {
+  selectedFiles = selectedFiles.map((file) =>
+    file.id === id
+      ? {
+          ...file,
+          outputFormat,
+          status:
+            file.status === "completed" || file.status === "failed"
+              ? "ready"
+              : file.status,
+          outputPath:
+            file.status === "completed" || file.status === "failed"
+              ? null
+              : file.outputPath,
+          error:
+            file.status === "completed" || file.status === "failed"
+              ? null
+              : file.error
+        }
+      : file
+  );
+}
+
+export function setAllFileOutputFormats(outputFormat: string): void {
+  selectedFiles = selectedFiles.map((file) => ({
+    ...file,
+    outputFormat,
+    status:
+      file.status === "completed" || file.status === "failed"
+        ? "ready"
+        : file.status,
+    outputPath:
+      file.status === "completed" || file.status === "failed"
+        ? null
+        : file.outputPath,
+    error:
+      file.status === "completed" || file.status === "failed"
+        ? null
+        : file.error
+  }));
 }
 export function clearQueue(): void {
   selectedFiles = [];
