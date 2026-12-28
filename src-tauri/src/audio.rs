@@ -1,5 +1,67 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct FfmpegStatus {
+    pub available: bool,
+    pub encoders: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_ffmpeg_status() -> FfmpegStatus {
+    tauri::async_runtime::spawn_blocking(|| get_ffmpeg_status_sync(Path::new("ffmpeg")))
+        .await
+        .unwrap_or(FfmpegStatus {
+            available: false,
+            encoders: Vec::new(),
+            error: Some("Could not run the FFmpeg status check.".to_string()),
+        })
+}
+
+fn get_ffmpeg_status_sync(ffmpeg_path: &Path) -> FfmpegStatus {
+    let output = match Command::new(ffmpeg_path)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == ErrorKind::NotFound => return FfmpegStatus {
+            available: false,
+            encoders: Vec::new(),
+            error: Some("FFmpeg was not found. Install FFmpeg and add it to PATH.".to_string()),
+        },
+        Err(error) => return FfmpegStatus {
+            available: false,
+            encoders: Vec::new(),
+            error: Some(format!("Could not start FFmpeg: {}", error)),
+        },
+    };
+    let output_text = String::from_utf8_lossy(&output.stdout);
+    let encoders = output_text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let flags = fields.next()?;
+            if flags.len() != 6 {
+                return None;
+            }
+            fields.next().map(str::to_string)
+        })
+        .collect();
+    FfmpegStatus {
+        available: output.status.success(),
+        encoders,
+        error: if output.status.success() {
+            None
+        } else {
+            Some(format!(
+                "FFmpeg returned an error while checking encoder support: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        },
+    }
+}
 use std::{fs::OpenOptions, io::ErrorKind};
 
 pub(super) struct AudioFormat {
@@ -78,6 +140,19 @@ pub async fn convert_audio(
     .map_err(|error| format!("Background task failed: {}", error))?
 }
 
+fn humanize_ffmpeg_error(details: &str) -> String {
+    let lowercase = details.to_ascii_lowercase();
+    if lowercase.contains("unknown encoder") || lowercase.contains("encoder not found") {
+        "A required audio encoder is missing from this FFmpeg build.".to_string()
+    } else if lowercase.contains("invalid argument") || lowercase.contains("invalid data") {
+        "The input file is not readable or is not in a supported audio format.".to_string()
+    } else if details.len() > 600 {
+        format!("{}...", &details[..600])
+    } else {
+        details.to_string()
+    }
+}
+
 fn convert_audio_sync(
     input_path: &str,
     output_format: &str,
@@ -151,7 +226,10 @@ fn convert_audio_with_ffmpeg(
         let message = if details.is_empty() {
             format!("FFmpeg failed with status {}.", result.status)
         } else {
-            format!("FFmpeg could not convert the audio: {}", details)
+            format!(
+                "FFmpeg could not convert the audio: {}",
+                humanize_ffmpeg_error(&details)
+            )
         };
         return match remove_incomplete_output(&output) {
             Ok(()) => Err(message),

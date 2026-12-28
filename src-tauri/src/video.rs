@@ -212,6 +212,21 @@ fn extract_audio_sync(
     Ok(output.to_string_lossy().into_owned())
 }
 
+fn humanize_ffmpeg_error(details: &str) -> String {
+    let lowercase = details.to_ascii_lowercase();
+    if lowercase.contains("unknown encoder") || lowercase.contains("encoder not found") {
+        "A required video or audio encoder is missing from this FFmpeg build.".to_string()
+    } else if lowercase.contains("invalid argument") || lowercase.contains("invalid data") {
+        "The input file is unreadable or may use an unsupported media format.".to_string()
+    } else if lowercase.contains("does not contain") || lowercase.contains("stream specifier") {
+        "The input does not contain the audio or video stream required by this operation.".to_string()
+    } else if details.len() > 600 {
+        format!("{}...", &details[..600])
+    } else {
+        details.to_string()
+    }
+}
+
 fn run_ffmpeg(command: &mut Command, output: &Path, operation: &str) -> Result<(), String> {
     let result = match command.output() {
         Ok(result) => result,
@@ -234,7 +249,11 @@ fn run_ffmpeg(command: &mut Command, output: &Path, operation: &str) -> Result<(
         let message = if details.is_empty() {
             format!("FFmpeg failed with status {}.", result.status)
         } else {
-            format!("FFmpeg could not complete {}: {}", operation, details)
+            format!(
+                "FFmpeg could not complete {}: {}",
+                operation,
+                humanize_ffmpeg_error(&details)
+            )
         };
         return match remove_incomplete_output(output) {
             Ok(()) => Err(message),

@@ -104,7 +104,7 @@ export function renderFiles(
           <div
             class="file-progress-track ${file.status}"
             ${file.status === "converting"
-              ? `role="progressbar" aria-label="${escapeHTML(file.progressHint ?? "Processing file")}"`
+              ? `role="progressbar" aria-label="${escapeHTML(file.progressHint ?? "Processing file")}" aria-valuetext="Processing; exact progress unavailable"`
               : 'aria-hidden="true"'}
           ><span></span></div>
         `
