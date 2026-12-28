@@ -93,7 +93,7 @@ app.innerHTML = `
             <option value="dark">Dark</option>
           </select>
         </div>
-        <div class="version">UNIFYLE DESKTOP <span>v0.1.7.2</span></div>
+        <div class="version">UNIFYLE DESKTOP <span>v1.0.0</span></div>
       </div>
     </aside>
 

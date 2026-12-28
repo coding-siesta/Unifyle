@@ -4,7 +4,7 @@
 
 Unifyle combines image, document, archive, audio, and video tools in a single native desktop interface. It uses one conversion queue for both single-file and batch work, supports mixed file types, keeps conversion history, and includes configurable PDF/media options, drag-and-drop selection, an in-app Help guide, and light, dark, and system themes.
 
-**Current package version:** 0.1.7+2
+**Current package version:** 1.0.0
 
 ## Features
 
