@@ -7,7 +7,8 @@ import {
   getSelectedFiles,
   updateFileStatus,
   addToHistory,
-  clearQueue
+  clearQueue,
+  setAllFileOutputFormats
 } from "./services/fileService";
 
 import { initTheme, setTheme, type ThemeMode } from "./services/themeservice";
@@ -16,6 +17,10 @@ import { setupHistoryView } from "./components/historyView";
 import { setupOutputFormatMenu } from "./components/outputFormatMenu";
 import { setupUploadArea } from "./components/uploadArea";
 import { escapeHTML } from "./utils/formatters";
+import {
+  getCommonSupportedFormats,
+  getSupportedFormatsForFile
+} from "./utils/fileFormats";
 import type { SelectedFile } from "./types/file";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -41,7 +46,42 @@ app.innerHTML = `
         <button class="nav-item" id="history-nav">
           <span>◷</span> History
         </button>
+        <button
+          class="nav-item"
+          id="help-nav"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="help-dialog"
+        >
+          <span>?</span> Help
+        </button>
       </nav>
+
+      <details class="supported-formats">
+        <summary>Supported formats</summary>
+        <div>
+          <div class="supported-format-category">
+            <span class="supported-format-icon document" aria-hidden="true">▤</span>
+            <div><strong>Documents</strong><span>PDF, DOCX, MD, HTML, TXT</span></div>
+          </div>
+          <div class="supported-format-category">
+            <span class="supported-format-icon image" aria-hidden="true">▧</span>
+            <div><strong>Images</strong><span>PNG, JPG, WEBP, AVIF, HEIC, BMP, GIF, TIFF, ICO</span></div>
+          </div>
+          <div class="supported-format-category">
+            <span class="supported-format-icon audio" aria-hidden="true">♫</span>
+            <div><strong>Audio</strong><span>MP3, WAV, FLAC, AAC, OGG</span></div>
+          </div>
+          <div class="supported-format-category">
+            <span class="supported-format-icon video" aria-hidden="true">▶</span>
+            <div><strong>Video</strong><span>MP4, MKV, MOV, AVI, WEBM</span></div>
+          </div>
+          <div class="supported-format-category">
+            <span class="supported-format-icon archive" aria-hidden="true">▣</span>
+            <div><strong>Archives</strong><span>ZIP, TAR</span></div>
+          </div>
+        </div>
+      </details>
 
       <div class="sidebar-bottom">
         <div class="sidebar-divider"></div>
@@ -76,6 +116,93 @@ app.innerHTML = `
             </p>
           </div>
         </div>
+
+        <section class="output-control top-output-control">
+          <div class="top-output-row">
+            <div class="output-control-selection">
+              <span id="output-format-label" class="output-control-label">Convert to</span>
+              <div id="output-format-widget" class="output-format-widget">
+                <button
+                  id="output-format-trigger"
+                  class="output-format-trigger"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  aria-controls="output-format-dialog"
+                  aria-labelledby="output-format-label output-format-current"
+                  aria-describedby="output-format-hint"
+                >
+                  <span id="output-format-current">PNG</span>
+                  <span class="output-format-chevron" aria-hidden="true">▾</span>
+                </button>
+                <select id="output-format" hidden tabindex="-1" aria-hidden="true">
+                <option value="" hidden>Choose per file</option>
+                <optgroup label="Image conversion">
+                  <option value="png" selected>PNG</option>
+                  <option value="jpg">JPG</option>
+                  <option value="webp">WEBP</option>
+                  <option value="avif">AVIF</option>
+                  <option value="heic" id="heic-option">HEIC</option>
+                  <option value="bmp">BMP</option>
+                  <option value="gif">GIF</option>
+                  <option value="tiff">TIFF</option>
+                  <option value="ico">ICO</option>
+                </optgroup>
+                <optgroup label="PDF tools">
+                  <option value="pdf">PDF (one per image)</option>
+                  <option value="pdf-combined">PDF (combine images)</option>
+                  <option value="pdf-optimize">Optimize PDF (Compress)</option>
+                </optgroup>
+                <optgroup label="Document &amp; web conversion">
+                  <option value="pdf-doc">PDF (from DOCX / MD / HTML / TXT)</option>
+                  <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
+                  <option value="html">HTML (from Markdown)</option>
+                  <option value="txt">TXT (from DOCX)</option>
+                </optgroup>
+                <optgroup label="Audio conversion">
+                  <option value="mp3">MP3</option>
+                  <option value="wav">WAV</option>
+                  <option value="flac">FLAC</option>
+                  <option value="aac">AAC</option>
+                  <option value="ogg">OGG (Vorbis)</option>
+                </optgroup>
+                <optgroup label="Video conversion">
+                  <option value="mp4">MP4</option>
+                  <option value="mkv">MKV</option>
+                  <option value="mov">MOV</option>
+                  <option value="avi">AVI</option>
+                  <option value="webm">WEBM</option>
+                  <option value="video-extract-audio">Extract audio</option>
+                </optgroup>
+                <optgroup label="Archive tools">
+                  <option value="archive-zip">Create ZIP archive</option>
+                  <option value="archive-tar">Create TAR archive</option>
+                  <option value="archive-extract">Extract ZIP / TAR</option>
+                  <option value="archive-preview">Preview ZIP / TAR contents</option>
+                </optgroup>
+                </select>
+              </div>
+            </div>
+
+            <div class="queue-actions">
+              <button class="primary-button" id="clear-queue-button" disabled>
+                Clear Queue
+              </button>
+
+              <button class="convert-button" id="convert-button" disabled>
+                Convert Files →
+              </button>
+            </div>
+          </div>
+          <p id="output-format-hint" class="output-format-hint" aria-live="polite"></p>
+          <p
+            id="audio-dependency-notice"
+            class="output-format-hint"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></p>
+        </section>
 
         <section class="upload-section">
           <div class="upload-icon">↑</div>
@@ -112,90 +239,6 @@ app.innerHTML = `
               <p>No files added yet</p>
               <span>Your selected files will appear here.</span>
             </div>
-          </div>
-
-          <div class="queue-actions">
-            <div class="output-control">
-              <div class="output-control-selection">
-                <span id="output-format-label" class="output-control-label">Convert to</span>
-                <div id="output-format-widget" class="output-format-widget">
-                  <button
-                    id="output-format-trigger"
-                    class="output-format-trigger"
-                    type="button"
-                    aria-haspopup="dialog"
-                    aria-expanded="false"
-                    aria-controls="output-format-dialog"
-                    aria-labelledby="output-format-label output-format-current"
-                    aria-describedby="output-format-hint"
-                  >
-                    <span id="output-format-current">PNG</span>
-                    <span class="output-format-chevron" aria-hidden="true">▾</span>
-                  </button>
-                  <select id="output-format" hidden tabindex="-1" aria-hidden="true">
-                    <optgroup label="Image conversion">
-                      <option value="png" selected>PNG</option>
-                      <option value="jpg">JPG</option>
-                      <option value="webp">WEBP</option>
-                      <option value="avif">AVIF</option>
-                      <option value="heic" id="heic-option">HEIC</option>
-                      <option value="bmp">BMP</option>
-                      <option value="gif">GIF</option>
-                      <option value="tiff">TIFF</option>
-                      <option value="ico">ICO</option>
-                    </optgroup>
-                    <optgroup label="PDF tools">
-                      <option value="pdf">PDF (one per image)</option>
-                      <option value="pdf-combined">PDF (combine images)</option>
-                      <option value="pdf-optimize">Optimize PDF (Compress)</option>
-                    </optgroup>
-                    <optgroup label="Document &amp; web conversion">
-                      <option value="pdf-doc">PDF (from DOCX / MD / HTML / TXT)</option>
-                      <option value="docx">DOCX (from TXT / Best-Effort PDF)</option>
-                      <option value="html">HTML (from Markdown)</option>
-                      <option value="txt">TXT (from DOCX)</option>
-                    </optgroup>
-                    <optgroup label="Audio conversion">
-                      <option value="mp3">MP3</option>
-                      <option value="wav">WAV</option>
-                      <option value="flac">FLAC</option>
-                      <option value="aac">AAC</option>
-                      <option value="ogg">OGG (Vorbis)</option>
-                    </optgroup>
-                    <optgroup label="Video conversion">
-                      <option value="mp4">MP4</option>
-                      <option value="mkv">MKV</option>
-                      <option value="mov">MOV</option>
-                      <option value="avi">AVI</option>
-                      <option value="webm">WEBM</option>
-                      <option value="video-extract-audio">Extract audio</option>
-                    </optgroup>
-                    <optgroup label="Archive tools">
-                      <option value="archive-zip">Create ZIP archive</option>
-                      <option value="archive-tar">Create TAR archive</option>
-                      <option value="archive-extract">Extract ZIP / TAR</option>
-                      <option value="archive-preview">Preview ZIP / TAR contents</option>
-                    </optgroup>
-                  </select>
-                </div>
-              </div>
-              <p id="output-format-hint" class="output-format-hint" aria-live="polite"></p>
-              <p
-                id="audio-dependency-notice"
-                class="output-format-hint"
-                role="status"
-                aria-live="polite"
-                hidden
-              ></p>
-            </div>
-
-            <button class="primary-button" id="clear-queue-button" disabled>
-              Clear Queue
-            </button>
-
-            <button class="convert-button" id="convert-button" disabled>
-              Convert Files →
-            </button>
           </div>
 
           <!-- IMAGE-TO-PDF SETTINGS -->
@@ -360,48 +403,6 @@ app.innerHTML = `
           </section>
         </section>
 
-        <section class="formats-section">
-          <div class="section-heading">
-            <h2>Supported formats</h2>
-            <span>POPULAR CATEGORIES</span>
-          </div>
-
-          <div class="format-grid">
-            <article class="format-card">
-              <div class="format-icon document">▤</div>
-              <div>
-                <h3>Documents</h3>
-                <p>PDF, DOCX, MD, HTML, TXT</p>
-                <small>PDF to DOCX uses best-effort text extraction.</small>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon image">▧</div>
-              <div>
-                <h3>Images</h3>
-                <p>PNG, JPG, WEBP, AVIF, HEIC, BMP, GIF, TIFF, ICO</p>
-                <small>Animated GIFs and multi-page TIFFs use the first frame or page.</small>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon archive">▣</div>
-              <div>
-                <h3>Archives</h3>
-                <p>ZIP</p>
-              </div>
-            </article>
-
-            <article class="format-card">
-              <div class="format-icon media">♫</div>
-              <div>
-                <h3>Media</h3>
-                <p>MP3, WAV, FLAC, AAC, OGG</p>
-              </div>
-            </article>
-          </div>
-        </section>
       </section>
 
       <!-- HISTORY VIEW -->
@@ -502,13 +503,61 @@ app.innerHTML = `
           <p class="eyebrow">FILE ACTION</p>
           <h2 id="output-format-dialog-title">Choose what to do</h2>
         </div>
-        <button id="output-format-dialog-close" class="output-format-dialog-close" type="button" aria-label="Close">×</button>
+        <button id="output-format-dialog-close" class="output-format-dialog-close" type="button" aria-label="Done">Done</button>
       </header>
       <div id="output-format-categories" class="output-format-categories" role="tablist" aria-label="File categories"></div>
       <section class="output-format-panel" role="tabpanel">
         <h3 id="output-format-category-title"></h3>
         <div id="output-format-options" class="output-format-options" role="listbox" aria-label="Available actions"></div>
       </section>
+    </div>
+  </dialog>
+
+  <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-dialog-title">
+    <div class="help-dialog-content">
+      <header class="help-dialog-header">
+        <div>
+          <p class="eyebrow">QUICK GUIDE</p>
+          <h2 id="help-dialog-title">How to use Unifyle</h2>
+        </div>
+        <button id="help-dialog-close" class="help-dialog-close" type="button" aria-label="Close help">Close</button>
+      </header>
+
+      <div class="help-guide">
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">1</span>
+          <div>
+            <h3>Add files</h3>
+            <p>Drag files into the upload area or browse your computer. You can add one file or several files of different types.</p>
+          </div>
+        </section>
+
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">2</span>
+          <div>
+            <h3>Choose output formats</h3>
+            <p>Use the top format selector to set the same output for all compatible files. You can also change the format on each file in the queue.</p>
+          </div>
+        </section>
+
+        <section class="help-guide-step">
+          <span class="help-guide-number" aria-hidden="true">3</span>
+          <div>
+            <h3>Convert and review</h3>
+            <p>Choose Convert Files to start. Conversion results appear in History, where you can find and open saved files.</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="help-batch-note">
+        <h3>One queue for single and batch conversion</h3>
+        <p>There is no need to switch modes. Add one file for a single conversion, or add multiple files for a batch. Mixed file types are supported, and each queue row can use a different output format.</p>
+      </section>
+
+      <footer class="help-dialog-footer">
+        <button id="help-converter-button" class="help-link-button" type="button">Go to Converter</button>
+        <button id="help-history-button" class="help-link-button" type="button">View History</button>
+      </footer>
     </div>
   </dialog>
 `;
@@ -525,9 +574,17 @@ if (themeSelect) {
 // Navigation & View Elements
 const converterNav = document.querySelector<HTMLButtonElement>("#converter-nav")!;
 const historyNav = document.querySelector<HTMLButtonElement>("#history-nav")!;
+const helpNav = document.querySelector<HTMLButtonElement>("#help-nav")!;
 const converterView = document.querySelector<HTMLElement>("#converter-view")!;
 const historyView = document.querySelector<HTMLElement>("#history-view")!;
 const breadcrumb = document.querySelector<HTMLSpanElement>("#breadcrumb")!;
+const helpDialog = document.querySelector<HTMLDialogElement>("#help-dialog")!;
+const helpDialogClose =
+  document.querySelector<HTMLButtonElement>("#help-dialog-close")!;
+const helpConverterButton =
+  document.querySelector<HTMLButtonElement>("#help-converter-button")!;
+const helpHistoryButton =
+  document.querySelector<HTMLButtonElement>("#help-history-button")!;
 const renderHistory = setupHistoryView({
   historyList: document.querySelector<HTMLDivElement>("#history-list")!,
   historySearch: document.querySelector<HTMLInputElement>("#history-search")!,
@@ -633,7 +690,8 @@ const queueElements = {
   activity: document.querySelector<HTMLDivElement>("#queue-activity")!,
   activityTitle: document.querySelector<HTMLElement>("#queue-activity-title")!,
   activityHint: document.querySelector<HTMLElement>("#queue-activity-hint")!,
-  activityCount: document.querySelector<HTMLElement>("#queue-activity-count")!
+  activityCount: document.querySelector<HTMLElement>("#queue-activity-count")!,
+  outputFormatSelect
 };
 
 const audioFormats = ["mp3", "wav", "flac", "aac", "ogg"];
@@ -758,24 +816,22 @@ function getOutputFormatHint(format: string): string {
 }
 
 function updateQueue(): void {
-  const hasAudioFiles = getSelectedFiles().some((file) => isAudioFileName(file.name));
-  const hasVideoFiles = getSelectedFiles().some((file) => isVideoFileName(file.name));
+  const selectedFiles = getSelectedFiles();
+  const commonFormats =
+    selectedFiles.length > 0
+      ? new Set(getCommonSupportedFormats(selectedFiles.map((file) => file.name)))
+      : null;
   outputFormatSelect.querySelectorAll<HTMLOptionElement>("option").forEach((option) => {
-    let allowedByInput = true;
-    if (hasAudioFiles && hasVideoFiles) {
-      allowedByInput = option.value.startsWith("archive-");
-    } else if (hasAudioFiles) {
-      allowedByInput = audioFormats.includes(option.value) || option.value.startsWith("archive-");
-    } else if (hasVideoFiles) {
-      allowedByInput = videoActions.includes(option.value) || option.value.startsWith("archive-");
-    }
-    option.disabled = !allowedByInput || option.dataset.unsupported === "true";
+    const allowedByInput =
+      option.value === "" || commonFormats === null || commonFormats.has(option.value);
+    option.disabled =
+      !allowedByInput || option.dataset.unsupported === "true";
   });
   if (outputFormatSelect.selectedOptions[0]?.disabled) {
     const firstEnabledOption = Array.from(outputFormatSelect.options).find(
       (option) => !option.disabled
     );
-    if (firstEnabledOption) outputFormatSelect.value = firstEnabledOption.value;
+    outputFormatSelect.value = firstEnabledOption?.value ?? "";
   }
 
   renderFiles(queueElements, getSelectedFiles());
@@ -931,7 +987,13 @@ async function checkFfmpegAvailability(): Promise<void> {
   updateQueue();
 }
 
-outputFormatSelect.addEventListener("change", updatePdfSettingsVisibility);
+outputFormatSelect.addEventListener("change", () => {
+  if (outputFormatSelect.value) {
+    setAllFileOutputFormats(outputFormatSelect.value);
+  }
+  updatePdfSettingsVisibility();
+  renderFiles(queueElements, getSelectedFiles());
+});
 audioExtractFormat.addEventListener("change", updatePdfSettingsVisibility);
 updatePdfSettingsVisibility();
 
@@ -952,6 +1014,30 @@ historyNav.addEventListener("click", () => {
   historyView.style.display = "block";
   breadcrumb.innerHTML = `Workspace / <strong>History</strong>`;
   renderHistory();
+});
+
+helpNav.addEventListener("click", () => {
+  helpDialog.showModal();
+});
+
+helpDialogClose.addEventListener("click", () => {
+  helpDialog.close();
+});
+
+helpDialog.addEventListener("click", (event) => {
+  if (event.target === helpDialog) {
+    helpDialog.close();
+  }
+});
+
+helpConverterButton.addEventListener("click", () => {
+  helpDialog.close();
+  converterNav.click();
+});
+
+helpHistoryButton.addEventListener("click", () => {
+  helpDialog.close();
+  historyNav.click();
 });
 
 // Initialize file browsing and drag and drop
@@ -1341,10 +1427,171 @@ async function previewArchive(file: SelectedFile & { path: string }): Promise<vo
   }
 }
 
+function getEffectiveOutputFormat(file: SelectedFile, fallback: string): string {
+  if (file.outputFormat) return file.outputFormat;
+  const supportedFormats = getSupportedFormatsForFile(file.name);
+  return supportedFormats.includes(fallback)
+    ? fallback
+    : supportedFormats[0] ?? "";
+}
+
+async function convertFilesIndividually(
+  files: Array<SelectedFile & { path: string }>,
+  fallbackFormat: string
+): Promise<void> {
+  const pdfFiles: Array<SelectedFile & { path: string }> = [];
+  const pdfCombinedFiles: Array<SelectedFile & { path: string }> = [];
+  let successful = 0;
+  let failed = 0;
+  const summaries: string[] = [];
+
+  for (const file of files) {
+    const targetFormat = getEffectiveOutputFormat(file, fallbackFormat);
+    if (targetFormat === "pdf" || targetFormat === "pdf-combined") {
+      (targetFormat === "pdf" ? pdfFiles : pdfCombinedFiles).push(file);
+      continue;
+    }
+
+    queueFilesForConversion([file], targetFormat);
+    startFileConversion(file, targetFormat);
+
+    try {
+      let outputPath: string;
+      let historyFormat = targetFormat;
+
+      if (audioFormats.includes(targetFormat)) {
+        outputPath = await invoke<string>("convert_audio", {
+          inputPath: file.path,
+          outputFormat: targetFormat,
+          bitrateKbps: Number(audioBitrate.value)
+        });
+      } else if (videoFormats.includes(targetFormat)) {
+        outputPath = await invoke<string>("convert_video", {
+          inputPath: file.path,
+          outputFormat: targetFormat,
+          resolution: videoResolution.value,
+          quality: videoQuality.value
+        });
+      } else if (targetFormat === "video-extract-audio") {
+        historyFormat = audioExtractFormat.value;
+        outputPath = await invoke<string>("extract_audio_from_video", {
+          inputPath: file.path,
+          outputFormat: historyFormat,
+          bitrateKbps: Number(audioBitrate.value)
+        });
+      } else if (["pdf-doc", "html", "docx", "txt"].includes(targetFormat)) {
+        historyFormat = targetFormat === "pdf-doc" ? "pdf" : targetFormat;
+        const result = await invoke<TextWebConvertResult>("convert_text_or_web", {
+          inputPath: file.path,
+          outputFormat: historyFormat
+        });
+        outputPath = result.outputPath;
+      } else if (targetFormat === "pdf-optimize") {
+        const result = await invoke<PdfOptimizeResult>("optimize_pdf", {
+          inputPath: file.path,
+          options: {
+            preset: pdfOptPreset.value,
+            stripMetadata: pdfOptStripMeta.value === "true"
+          }
+        });
+        outputPath = result.outputPath;
+        historyFormat = "pdf";
+      } else if (targetFormat === "archive-zip" || targetFormat === "archive-tar") {
+        historyFormat = targetFormat === "archive-zip" ? "zip" : "tar";
+        outputPath = await invoke<string>("create_archive", {
+          inputPaths: [file.path],
+          archiveFormat: historyFormat
+        });
+      } else if (targetFormat === "archive-extract") {
+        outputPath = await invoke<string>("extract_archive", {
+          inputPath: file.path
+        });
+        historyFormat = file.name.toLowerCase().endsWith(".zip") ? "zip" : "tar";
+      } else if (targetFormat === "archive-preview") {
+        await previewArchive(file);
+        successful++;
+        summaries.push(`${file.name}: archive preview opened`);
+        updateQueue();
+        continue;
+      } else if (getSupportedFormatsForFile(file.name).includes(targetFormat)) {
+        if (file.name.toLowerCase().endsWith(".pdf")) {
+          const result = await invoke<PdfToImagesResult>("convert_pdf_to_images", {
+            inputPath: file.path,
+            options: {
+              outputFormat: targetFormat,
+              dpi: Number(pdfRenderDpi.value)
+            }
+          });
+          outputPath = result.savedPaths[0] || result.outputDir;
+        } else {
+          outputPath = await invoke<string>("convert_image", {
+            inputPath: file.path,
+            outputFormat: targetFormat
+          });
+        }
+      } else {
+        throw new Error(`Unsupported conversion for ${file.name}: ${targetFormat}`);
+      }
+
+      updateFileStatus(file.id, "completed", outputPath);
+      addToHistory({
+        fileName: file.name,
+        outputFormat: historyFormat,
+        outputPath
+      });
+      summaries.push(`${file.name} → ${outputPath}`);
+      successful++;
+    } catch (error) {
+      updateFileStatus(file.id, "failed", null, String(error));
+      summaries.push(`${file.name}: Failed — ${String(error)}`);
+      failed++;
+    }
+    updateQueue();
+  }
+
+  const pdfOptions = pdfFiles.length > 0 || pdfCombinedFiles.length > 0
+    ? getPdfOptions()
+    : null;
+  if (pdfOptions) {
+    if (pdfFiles.length > 0) {
+      await convertToSeparatePdfs(pdfFiles, pdfOptions);
+    }
+    if (pdfCombinedFiles.length > 0) {
+      await convertToCombinedPdf(pdfCombinedFiles, pdfOptions);
+    }
+  }
+
+  const title =
+    successful === 0 && failed > 0
+      ? "Conversion failed"
+      : failed > 0
+        ? "Conversion completed with errors"
+        : "Conversion complete";
+  alert(
+    `${title}\n\nSuccessful: ${successful}\nFailed: ${failed}\n\n${summaries.join("\n\n")}`
+  );
+}
+
 // Handle conversion & document tools
 convertButton.addEventListener("click", async () => {
   const selectedFiles = getSelectedFiles();
-  const selectedOutputFormat = outputFormatSelect.value;
+  const targetFormats = selectedFiles.map((file) =>
+    getEffectiveOutputFormat(file, outputFormatSelect.value)
+  );
+  const selectedOutputFormat =
+    targetFormats.length > 0 ? targetFormats[0] : outputFormatSelect.value;
+  const selectedFilesWithPaths = selectedFiles.filter(
+    (file): file is SelectedFile & { path: string } =>
+      typeof file.path === "string" && file.path.length > 0
+  );
+
+  if (
+    targetFormats.length > 1 &&
+    targetFormats.some((format) => format !== targetFormats[0])
+  ) {
+    await convertFilesIndividually(selectedFilesWithPaths, outputFormatSelect.value);
+    return;
+  }
   const hasAudioFiles = selectedFiles.some((file) => isAudioFileName(file.name));
   const hasVideoFiles = selectedFiles.some((file) => isVideoFileName(file.name));
   if (hasAudioFiles && hasVideoFiles && !selectedOutputFormat.startsWith("archive-")) {
@@ -1832,7 +2079,13 @@ convertButton.addEventListener("click", async () => {
       ? `\n\nErrors:\n${errorMessages.join("\n")}`
       : "";
 
+  const title =
+    successful === 0 && failed > 0
+      ? "Conversion failed"
+      : failed > 0
+        ? "Conversion completed with errors"
+        : "Conversion complete";
   alert(
-    `Conversion finished!\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
+    `${title}\n\nSuccessful: ${successful}\nFailed: ${failed}${pathsSummary}${errorsSummary}`
   );
 });

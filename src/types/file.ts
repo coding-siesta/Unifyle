@@ -16,4 +16,5 @@ export interface SelectedFile {
   progressHint: string | null;
   outputPath: string | null;
   error: string | null;
+  outputFormat: string | null;
 }
